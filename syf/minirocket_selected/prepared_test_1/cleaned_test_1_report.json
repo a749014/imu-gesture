@@ -1,0 +1,179 @@
+{
+  "input_csv": "/home/arisa/Desktop/engineering_tofirst/kpy/resnet1d_features_v2_project/test_1.csv",
+  "output_csv": "/home/arisa/Desktop/engineering_tofirst/kpy/resnet1d_features_v2_project/prepared_test_1/cleaned_test_1.csv",
+  "n_groups_input": 20,
+  "n_groups_rejected": 0,
+  "n_groups": 20,
+  "n_rows_in": 8080,
+  "n_rows_out": 8080,
+  "reference_rate_hz": 203.075,
+  "elapsed_sec": 0.32,
+  "pre_clean": {
+    "duration_flagged": 0,
+    "duration_dropped": 0,
+    "gyro_flagged": 2,
+    "gyro_dropped": 0,
+    "rejected_csv": "/home/arisa/Desktop/engineering_tofirst/kpy/resnet1d_features_v2_project/prepared_test_1/cleaned_test_1_rejected.csv",
+    "config": {
+      "enabled": true,
+      "duration": {
+        "enabled": true,
+        "group_by": "MovementId",
+        "min_groups_for_stats": 8,
+        "mad_threshold": 4.0,
+        "hard_min_seconds": null,
+        "hard_max_seconds": null,
+        "action": "keep"
+      },
+      "gyro_shake": {
+        "enabled": true,
+        "percentile": 99.0,
+        "mad_threshold": 4.0,
+        "abs_limit_dps": 800.0,
+        "min_samples": 32,
+        "action": "keep"
+      }
+    }
+  },
+  "step0": {
+    "groups_no_loss": 20,
+    "groups_filled": 0,
+    "groups_too_lossy": 0,
+    "groups_dropped_lossy": 0,
+    "groups_too_short": 0,
+    "samples_inserted": 0,
+    "max_loss_ratio": 0.04152432626402568,
+    "loss_threshold": 0.05,
+    "drop_loss_threshold": 0.15,
+    "max_consecutive_missing": 40
+  },
+  "step1": {
+    "window": 2,
+    "scope": "acc_gyro"
+  },
+  "step2": {
+    "method": "wavelet",
+    "params": {
+      "wavelet": "db4",
+      "level": 4,
+      "mode": "soft",
+      "threshold_scale": 1.0
+    }
+  },
+  "step3": {
+    "method": "mean",
+    "window": 2,
+    "window_ms_at_fs_ref": 9.85,
+    "channels": [
+      "AccX(g)",
+      "AccY(g)",
+      "AccZ(g)",
+      "GyroY(deg/s)"
+    ]
+  },
+  "step4": {
+    "method": "angles",
+    "acc_norm_before": 1.090469812951144,
+    "acc_norm_after": 0.32206194961812246
+  },
+  "config": {
+    "io": {
+      "input_csv": "/home/arisa/Desktop/engineering_tofirst/kpy/resnet1d_features_v2_project/test_1.csv",
+      "output_csv": "/home/arisa/Desktop/engineering_tofirst/kpy/resnet1d_features_v2_project/prepared_test_1/cleaned_test_1.csv",
+      "report_json": "/home/arisa/Desktop/engineering_tofirst/kpy/resnet1d_features_v2_project/prepared_test_1/cleaned_test_1_report.json",
+      "figure_png": "/home/arisa/Desktop/engineering_tofirst/kpy/resnet1d_features_v2_project/prepared_test_1/cleaned_test_1_steps.png",
+      "figure_group_id": null,
+      "save_csv": true
+    },
+    "pre_clean": {
+      "enabled": true,
+      "duration": {
+        "enabled": true,
+        "group_by": "MovementId",
+        "min_groups_for_stats": 8,
+        "mad_threshold": 4.0,
+        "hard_min_seconds": null,
+        "hard_max_seconds": null,
+        "action": "keep"
+      },
+      "gyro_shake": {
+        "enabled": true,
+        "percentile": 99.0,
+        "mad_threshold": 4.0,
+        "abs_limit_dps": 800.0,
+        "min_samples": 32,
+        "action": "keep"
+      }
+    },
+    "step0_ble": {
+      "enabled": true,
+      "method": "linear",
+      "fs_nominal": 200.0,
+      "loss_threshold": 0.05,
+      "min_missing": 12,
+      "min_group_seconds": 0.5,
+      "max_fill_ratio": 0.15,
+      "drop_too_lossy": false,
+      "drop_loss_threshold": 0.15,
+      "max_consecutive_missing": 40,
+      "time_axis": "fill_only"
+    },
+    "step1_median": {
+      "enabled": false,
+      "window": 2,
+      "scope": "acc_gyro",
+      "filter_angle_channels": false
+    },
+    "step2_lowpass": {
+      "enabled": true,
+      "method": "wavelet",
+      "scope": "acc_gyro",
+      "fs_source": "reference",
+      "filter_angle_channels": false,
+      "butter": {
+        "cutoff_hz": 30.0,
+        "order": 4,
+        "zero_phase": true
+      },
+      "wavelet": {
+        "wavelet": "db4",
+        "level": 4,
+        "mode": "soft",
+        "threshold_scale": 1.0
+      }
+    },
+    "step3_mean": {
+      "enabled": false,
+      "method": "mean",
+      "window": 2,
+      "channels": [
+        "AccX(g)",
+        "AccY(g)",
+        "AccZ(g)",
+        "GyroY(deg/s)"
+      ]
+    },
+    "step4_gravity": {
+      "enabled": true,
+      "method": "angles",
+      "acc_columns": [
+        "AccX(g)",
+        "AccY(g)",
+        "AccZ(g)"
+      ],
+      "angle_columns": [
+        "AngleX(deg)",
+        "AngleY(deg)",
+        "AngleZ(deg)"
+      ],
+      "g_value": 1.0,
+      "gravity_cutoff_hz": 0.5,
+      "keep_raw_acc": false
+    }
+  },
+  "inference_notes": [
+    "输出 AccX/Y/Z 已去重力（线性加速度），推理时必须做同样的去重力",
+    "推理时的滤波顺序必须与训练一致：中值 → 低通/小波 → 均值",
+    "若训练用 zero_phase=True（filtfilt），推理需整段零相位或改为因果滤波"
+  ]
+}

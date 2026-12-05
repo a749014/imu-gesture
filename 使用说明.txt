@@ -1,0 +1,1 @@
+Windows：完整解压，在安装 Python 3.12 的电脑上双击 start.cmd。首次安装依赖可在解压目录执行 py -3.12 -m pip install -r kpy-racing/demo_kpy/requirements.txt 。用 Chrome 或 Edge 打开启动窗口所示地址的 /live.html，支持蓝牙与虚拟试驾。

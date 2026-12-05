@@ -1,0 +1,18 @@
+{
+  "channels": [
+    "lin_acc_x",
+    "lin_acc_z",
+    "lin_acc_mag",
+    "angle_rel_z"
+  ],
+  "num_features": 9996,
+  "alpha": 1000.0,
+  "cv5_accuracy": 0.9062980825363305,
+  "cv5_std": 0.04333920316567517,
+  "cv5_macro_f1": 0.899452192586977,
+  "normalization": "rms",
+  "aligned_points": 128,
+  "seed": 42,
+  "selection_rule": "smallest channel count within 0.01 of best 5-fold macro F1",
+  "single_minirocket_transform": true
+}

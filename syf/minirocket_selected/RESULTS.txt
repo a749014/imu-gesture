@@ -1,0 +1,5 @@
+选定 4 条通道：lin_acc_x, lin_acc_z, lin_acc_mag, angle_rel_z。
+单个 MiniRocket + Ridge(alpha=1000)，编码维度 9996。
+分组5折：90.63% ± 4.33%；同一留出集对照：85.44% (440/515)。
+宏平均F1：0.8454；单条预热后中位：0.802 ms。
+详见 report.html 和 results/。

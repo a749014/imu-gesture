@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>惯感知意 · 指尖 IMU 手势识别</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <div class="ring"></div>
+      <div>
+        <h1>惯感知意</h1>
+        <p>指尖 IMU 六轴信号 → 9 类手势 → 电脑指令</p>
+      </div>
+    </div>
+    <div class="status">
+      <a href="/live" style="color:#8ea0c6;font-size:12px;text-decoration:none;border:1px solid #25314f;border-radius:999px;padding:3px 10px">蓝牙实时页 →</a>
+      <span id="conn" class="dot"></span>
+      <span id="connText">连接中…</span>
+      <span class="divider"></span>
+      <span id="modelInfo" class="mono">模型 —</span>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="col-main">
+      <div class="card">
+        <div class="card-head">
+          <h2>实时波形</h2>
+          <span id="timeLabel" class="mono muted">0.00 s</span>
+        </div>
+        <div class="plot-wrap">
+          <canvas id="accCanvas" height="150"></canvas>
+          <div class="axis-tag">加速度 · m/s²</div>
+        </div>
+        <div class="plot-wrap">
+          <canvas id="gyroCanvas" height="120"></canvas>
+          <div class="axis-tag">角速度 · rad/s</div>
+        </div>
+        <div class="legend">
+          <span><i style="background:#4ade80"></i>X</span>
+          <span><i style="background:#60a5fa"></i>Y</span>
+          <span><i style="background:#f472b6"></i>Z</span>
+        </div>
+      </div>
+
+      <div id="banner" class="banner idle">
+        <div class="banner-icon">◎</div>
+        <div>
+          <div id="bannerLabel" class="banner-label">等待动作…</div>
+          <div id="bannerSub" class="banner-sub">点右侧手势卡片可播放一段示例</div>
+        </div>
+        <div id="bannerProb" class="banner-prob"></div>
+      </div>
+    </section>
+
+    <aside class="col-side">
+      <div class="card">
+        <div class="card-head">
+          <h2>9 个手势（+ 静止拒绝类）</h2>
+          <span class="muted small">点击试跑</span>
+        </div>
+        <div id="tiles" class="tiles"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>置信度</h2></div>
+        <div id="bars" class="bars"></div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="toolbar">
+    <div class="tool-group">
+      <label class="muted">示例</label>
+      <select id="gestureSelect"></select>
+      <select id="speedSelect">
+        <option value="1">1×</option>
+        <option value="0.5">0.5×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+      </select>
+      <button id="playBtn" class="primary">播放</button>
+      <button id="stopBtn">停止</button>
+    </div>
+    <div class="tool-group">
+      <label class="file-btn">
+        上传 CSV
+        <input id="csvInput" type="file" accept=".csv,text/csv" hidden />
+      </label>
+      <label class="switch">
+        <input id="executeChk" type="checkbox" />
+        <span>真实执行指令</span>
+      </label>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

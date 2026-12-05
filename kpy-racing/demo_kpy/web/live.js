@@ -1,0 +1,1493 @@
+/* WT9011DCL-BT50 live gesture recognition.
+ *
+ * BLE 5.0 data path (official WitMotion layout):
+ *   service 0000FFE5-...9B34FB, notify 0000FFE4-..., write 0000FFE9-...
+ *   stream 0x55 0x61 (20 bytes): acc xyz, gyro xyz, angle xyz (int16 LE)
+ *   legacy 0x55 0x51/0x52/0x53 (11 bytes, checksum) is merged into one sample
+ *
+ * The browser only parses BLE frames. Windowing, 200 Hz resampling, gravity
+ * removal and feature extraction all run in server.py so the live input is
+ * identical to the training features.
+ */
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const DEG2RAD = Math.PI / 180;
+
+const WIT_SERVICE = '0000ffe5-0000-1000-8000-00805f9b34fb';
+const WIT_SERVICE_ALT = '0000ffe5-0000-1000-8000-00805f9a34fb';
+const WIT_NOTIFY = '0000ffe4-0000-1000-8000-00805f9b34fb';
+const WIT_WRITE = '0000ffe9-0000-1000-8000-00805f9b34fb';
+const WIT_NOTIFY_ALT = '0000ffe4-0000-1000-8000-00805f9a34fb';
+const WIT_WRITE_ALT = '0000ffe9-0000-1000-8000-00805f9a34fb';
+
+// Web Bluetooth only grants access to services declared here. The two WitMotion
+// bases are listed separately because some batches use 9a34fb instead of the
+// standard Bluetooth base 9b34fb.
+const CANDIDATE_SERVICES = [
+  WIT_SERVICE,
+  WIT_SERVICE_ALT,
+  '0000ffe0-0000-1000-8000-00805f9b34fb',
+  '0000fff0-0000-1000-8000-00805f9b34fb',
+  '0000ff00-0000-1000-8000-00805f9b34fb',
+  '0000fee0-0000-1000-8000-00805f9b34fb',
+  '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+  '00001800-0000-1000-8000-00805f9b34fb',
+  '00001801-0000-1000-8000-00805f9b34fb',
+  '0000180a-0000-1000-8000-00805f9b34fb',
+];
+
+const KNOWN_CHARS = [
+  { service: WIT_SERVICE, notify: WIT_NOTIFY, write: WIT_WRITE },
+  { service: WIT_SERVICE_ALT, notify: WIT_NOTIFY_ALT, write: WIT_WRITE_ALT },
+  {
+    service: '0000ffe0-0000-1000-8000-00805f9b34fb',
+    notify: '0000ffe1-0000-1000-8000-00805f9b34fb',
+    write: '0000ffe1-0000-1000-8000-00805f9b34fb',
+  },
+  {
+    service: '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
+    notify: '6e400003-b5a3-f393-e0a9-e50e24dcca9e',
+    write: '6e400002-b5a3-f393-e0a9-e50e24dcca9e',
+  },
+];
+
+const FRAME_LEN = { 0x51: 11, 0x52: 11, 0x53: 11, 0x54: 11, 0x61: 20 };
+
+const S = {
+  mode: null, // 'ble' | 'sim'
+  running: false,
+  paused: false,
+  connecting: false,
+  disconnecting: false,
+  device: null,
+  notifyChar: null,
+  writeChar: null,
+  notifyUuid: '',
+  writeUuid: '',
+  raw: new Uint8Array(0),
+  pending: null,
+  pendingTimer: null,
+  bytes: 0,
+  frames: 0,
+  samples: 0,
+  firstHex: '',
+  tSynth: 0,
+  lastNotifyAt: 0,
+  rate: 200,
+  rateEst: 200,
+  out: [],
+  wave: [],
+  nWindows: 0,
+  lastDetection: null,
+  lastInterval: 0,
+  session: '',
+  simTimer: null,
+  simTime: 0,
+  simPrevAng: null,
+  classes: [],
+  step: 0.5,
+  threshold: 0.55,
+  gravityMode: 'auto',
+  configTimer: null,
+  server: null,
+};
+
+/* ------------------------------ startup ------------------------------ */
+async function init() {
+  bindControls();
+  updateStepLabels(0.5);
+  setInterval(draw, 80);
+  setInterval(pollStatus, 2000);
+  await Promise.all([loadHealth(), loadModelInfo(), loadLiveConfig()]);
+  if (!navigator.bluetooth) {
+    showServerBleBox(true);
+    diagNote('当前浏览器不支持 Web Bluetooth；连接时将自动改用服务端蓝牙组件 BWT901BLE5.0_python_sdk。');
+  } else if (!window.isSecureContext) {
+    showServerBleBox(true);
+    diagNote('当前页面不是安全上下文；Web Bluetooth 不可用，连接时将自动改用服务端蓝牙组件 BWT901BLE5.0_python_sdk。');
+  }
+  window.addEventListener('beforeunload', () => {
+    try {
+      if (S.mode === 'srv' && navigator.sendBeacon) {
+        navigator.sendBeacon('/api/ble/disconnect');
+      }
+      if (S.notifyChar) S.notifyChar.stopNotifications();
+      if (S.device && S.device.gatt && S.device.gatt.connected) S.device.gatt.disconnect();
+    } catch (err) {
+      /* ignore */
+    }
+  });
+}
+
+async function loadHealth() {
+  try {
+    const res = await fetch('/api/health');
+    const data = await res.json();
+    $('srvText').textContent = data.ok ? '模型服务已连接' : '模型服务异常';
+    $('srvText').style.color = data.ok ? 'var(--accent)' : 'var(--bad)';
+  } catch {
+    $('srvText').textContent = '服务连接失败';
+    $('srvText').style.color = 'var(--bad)';
+  }
+}
+
+async function loadModelInfo() {
+  try {
+    const res = await fetch('/api/model_info');
+    const info = await res.json();
+    if (!info.ok) throw new Error('模型信息读取失败');
+    const m = info.metrics || {};
+    S.classes = info.classes || [];
+    $('testAcc').textContent = m.test_accuracy == null ? '—' : `${(m.test_accuracy * 100).toFixed(2)}%`;
+    $('testF1').textContent = m.test_macro_f1 == null ? '—' : m.test_macro_f1.toFixed(4);
+    $('classTotal').textContent = String(S.classes.length || 10);
+    $('modelDevice').textContent = String(info.device || '—').toUpperCase();
+    $('modelBadge').textContent = `已加载 · ${String(info.device || 'CPU').toUpperCase()}`;
+  } catch (err) {
+    $('modelBadge').textContent = '读取失败';
+    toast(err.message || '模型信息不可用');
+  }
+}
+
+async function loadLiveConfig() {
+  try {
+    const res = await fetch('/api/live/config');
+    const cfg = await res.json();
+    if (!cfg.ok) return;
+    S.step = Number(cfg.step_sec) || 0.5;
+    S.threshold = Number(cfg.threshold) || 0.55;
+    S.gravityMode = cfg.gravity_by || 'auto';
+    if (document.activeElement !== $('stepInput')) $('stepInput').value = S.step.toFixed(1);
+    if (document.activeElement !== $('confInput')) $('confInput').value = S.threshold.toFixed(2);
+    $('gravMode').value = S.gravityMode;
+    updateStepLabels(S.step);
+  } catch {
+    /* the health check already reports a dead server */
+  }
+}
+
+/* ------------------------------ controls ------------------------------ */
+function bindControls() {
+  $('connectBtn').addEventListener('click', connectBLE);
+  $('simBtn').addEventListener('click', startSimulation);
+  $('rateBtn').addEventListener('click', () => {
+    sendOutputRate(true).catch((err) => showError(`设置速率失败：${err.message}`));
+  });
+  $('saveBtn').addEventListener('click', () => {
+    saveSettings().catch((err) => showError(`保存设置失败：${err.message}`));
+  });
+  $('pauseBtn').addEventListener('click', togglePause);
+  $('stopBtn').addEventListener('click', () => stopAll(true));
+  $('clearLog').addEventListener('click', () => {
+    $('logList').innerHTML = '<div class="log-empty">每个 2 秒窗口都会生成一条记录。</div>';
+  });
+  $('stepInput').addEventListener('input', scheduleConfig);
+  $('confInput').addEventListener('input', scheduleConfig);
+  $('gravMode').addEventListener('change', scheduleConfig);
+  $('outRate').addEventListener('change', () => {
+    S.rate = Number($('outRate').value) === 10 ? 200 : 100;
+    diagNote(`速率下拉框已切换为 ${S.rate} Hz，点“设为 ${S.rate} Hz”写入设备。`);
+  });
+  $('accRange').addEventListener('change', () => {
+    diagNote(`加速度量程改为 ±${$('accRange').value} g，请确认与设备设置一致。`);
+  });
+  $('gyroRange').addEventListener('change', () => {
+    diagNote(`角速度量程改为 ±${$('gyroRange').value} °/s，请确认与设备设置一致。`);
+  });
+}
+
+function updateStepLabels(step) {
+  const text = `${Number(step).toFixed(2)} s`;
+  $('heroStep').textContent = text;
+  $('stepStat').textContent = text;
+}
+
+function scheduleConfig() {
+  clearTimeout(S.configTimer);
+  S.configTimer = setTimeout(applyConfig, 220);
+}
+
+async function applyConfig() {
+  const step = Math.min(1.5, Math.max(0.1, Number($('stepInput').value) || 0.5));
+  const threshold = Math.min(0.99, Math.max(0.1, Number($('confInput').value) || 0.55));
+  const gravity = $('gravMode').value || 'auto';
+  S.step = step;
+  S.threshold = threshold;
+  S.gravityMode = gravity;
+  $('stepInput').value = step.toFixed(1);
+  $('confInput').value = threshold.toFixed(2);
+  updateStepLabels(step);
+  try {
+    const res = await postJSON('/api/live/config', {
+      step_sec: step,
+      threshold,
+      gravity_by: gravity,
+    });
+    if (!res.ok) throw new Error(res.error || '配置失败');
+    toast(`已应用：步长 ${step.toFixed(1)} s · 阈值 ${threshold.toFixed(2)}`);
+  } catch (err) {
+    showError(`配置失败：${err.message}`);
+  }
+}
+
+/* --------------------------- BLE connection --------------------------- */
+function hasWebBluetooth() {
+  return Boolean(navigator.bluetooth) && Boolean(window.isSecureContext);
+}
+
+function showServerBleBox(visible) {
+  const box = $('serverBleBox');
+  const note = $('bleModeNote');
+  if (box) box.hidden = !visible;
+  if (note) note.hidden = !visible;
+  const button = $('connectBtn');
+  if (visible && button) button.textContent = '连接设备（服务端蓝牙）';
+}
+
+async function connectBLE() {
+  if (S.connecting) return;
+  clearError();
+  if (!hasWebBluetooth()) return connectServerBLE();
+  return connectWebBLE();
+}
+
+async function connectWebBLE() {
+  if (S.connecting) return;
+  clearError();
+  if (!navigator.bluetooth) {
+    return connectServerBLE();
+  }
+  if (!window.isSecureContext) {
+    return connectServerBLE();
+  }
+  if (S.running) await stopAll(true);
+  S.connecting = true;
+  setButtons();
+  renderDiag(['正在打开蓝牙设备选择器…'], '请在弹窗中选择 WT9011DCL-BT50');
+
+  try {
+    const device = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: CANDIDATE_SERVICES,
+    });
+    S.device = device;
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+
+    let server = null;
+    for (let attempt = 1; attempt <= 2 && !server; attempt += 1) {
+      try {
+        server = await device.gatt.connect();
+      } catch (err) {
+        if (attempt === 2) throw err;
+        renderDiag([`第 ${attempt} 次连接失败：${describeError(err)}`], '1 秒后自动重试…');
+        await sleep(1000);
+      }
+    }
+
+    const found = await discover(server);
+    renderDiag(found.rows, `已连接 ${device.name || '(未命名设备)'}，发现 ${found.rows.length} 个特征值`);
+    if (!found.notify) {
+      showError(
+        '连上了设备，但没有找到可订阅的通知特征。请确认设备是 WT9011DCL-BT50（服务 FFE5 / 通知 FFE4），并把诊断面板内容发给我们。'
+      );
+      await disconnectGatt();
+      return;
+    }
+
+    S.notifyChar = found.notify;
+    S.writeChar = found.write;
+    S.notifyUuid = found.notify.uuid;
+    S.writeUuid = found.write ? found.write.uuid : '';
+    S.notifyChar.addEventListener('characteristicvaluechanged', onNotify);
+
+    try {
+      await S.notifyChar.startNotifications();
+    } catch (err) {
+      showError(`订阅通知失败：${describeError(err)}`);
+      await disconnectGatt();
+      return;
+    }
+
+    S.mode = 'ble';
+    S.session = makeSession();
+    S.raw = new Uint8Array(0);
+    S.pending = null;
+    S.bytes = 0;
+    S.frames = 0;
+    S.samples = 0;
+    S.firstHex = '';
+    S.tSynth = 0;
+    S.lastNotifyAt = 0;
+    S.rate = Number($('outRate').value) === 10 ? 200 : 100;
+    S.rateEst = S.rate;
+    S.out = [];
+    S.wave = [];
+    S.nWindows = 0;
+    S.lastDetection = null;
+    S.lastInterval = 0;
+    S.paused = false;
+    S.running = true;
+
+    await resetServer();
+    setButtons();
+    updateStatus();
+    pushLoop();
+
+    if (S.writeChar) {
+      try {
+        // Some WitMotion BLE modules need a short settle time after the first
+        // notification subscription before accepting configuration writes.
+        await sleep(200);
+        await sendOutputRate(false);
+        diagNote('已发送 200 Hz 输出速率指令；点“保存设置”可写入设备，断电重启后仍生效。');
+      } catch (err) {
+        diagNote(`自动发送 200 Hz 指令失败：${err.message}`);
+      }
+    } else {
+      diagNote('设备没有可写特征，无法下发速率指令；请用维特 App 预先设为 200 Hz。');
+    }
+    toast('蓝牙已连接，正在等待 2 秒窗口…');
+  } catch (err) {
+    S.running = false;
+    S.paused = false;
+    S.mode = null;
+    showError(describeError(err));
+    await disconnectGatt();
+  } finally {
+    S.connecting = false;
+    setButtons();
+    updateStatus();
+  }
+}
+
+/* --------------- server-side BLE (BWT901BLE5.0_python_sdk) --------------- */
+async function connectServerBLE() {
+  if (S.connecting) return;
+  if (S.running) await stopAll(true);
+  S.connecting = true;
+  setButtons();
+  const addressInput = $('bleAddress');
+  const keywordInput = $('bleKeyword');
+  const address = (addressInput ? addressInput.value : '').trim().toUpperCase();
+  const keyword = (keywordInput && keywordInput.value.trim()) || 'WT';
+  renderDiag(
+    [
+      '连接方式：服务端蓝牙（BWT901BLE5.0_python_sdk / bleak）',
+      `目标：${address || `名称关键字 “${keyword}”`}`,
+      '浏览器不支持 Web Bluetooth，改由 Python 服务端解析 0x55 0x61 数据帧。',
+    ],
+    '正在请求服务端连接…'
+  );
+  try {
+    // A previous tab may still own the server-side session; take it over so
+    // the connect button always works after a page reload / crash.
+    await disconnectServer();
+    const res = await postJSON('/api/ble/connect', {
+      address: address || null,
+      name_keyword: keyword,
+      model_id: $('raceModel').value,
+      step_sec: Number($('stepInput').value) || S.step,
+      threshold: Number($('confInput').value) || S.threshold,
+      gravity_by: $('gravMode').value || 'auto',
+    });
+    if (res.sdk_available === false) {
+      throw new Error(`服务端缺少蓝牙依赖：${res.sdk_error || 'bleak 未安装'}（pip install bleak）`);
+    }
+    if (!res.ok) throw new Error(res.error || '服务端蓝牙连接失败');
+
+    S.mode = 'srv';
+    S.session = res.session || makeSession();
+    S.running = true;
+    S.paused = false;
+    S.device = null;
+    S.notifyChar = null;
+    S.writeChar = null;
+    S.notifyUuid = '';
+    S.writeUuid = '';
+    S.rate = Number($('outRate').value) === 10 ? 200 : 100;
+    S.rateEst = S.rate;
+    S.out = [];
+    S.wave = [];
+    S.frames = 0;
+    S.samples = 0;
+    S.firstHex = '';
+    S.tSynth = 0;
+    S.server = {
+      connected: false,
+      state: res.state || 'scanning',
+      name: '',
+      address,
+      message: '',
+      cursor: 0,
+      waveT: 0,
+      errorShown: '',
+      mtu: res.mtu || null,
+      paused: false,
+    };
+    clearError();
+    setButtons();
+    updateStatus();
+    toast('已启动服务端蓝牙，正在扫描/连接设备…');
+    serverPollLoop(S.session);
+  } catch (err) {
+    S.running = false;
+    S.mode = null;
+    S.server = null;
+    showError(`服务端蓝牙连接失败：${err.message}`);
+  } finally {
+    S.connecting = false;
+    setButtons();
+    updateStatus();
+  }
+}
+
+async function serverPollLoop(generation) {
+  while (S.running && S.mode === 'srv' && S.session === generation) {
+    try {
+      const query = new URLSearchParams({
+        session: generation,
+        cursor: String((S.server && S.server.cursor) || 0),
+        since_t: String((S.server && S.server.waveT) || 0),
+      });
+      const res = await fetch(`/api/ble/poll?${query.toString()}`);
+      const data = await res.json();
+      if (!res.ok || data.ok === false) throw new Error(data.error || '服务端轮询失败');
+      if (S.session !== generation) return;
+      const fatal = applyServerPoll(data);
+      if (fatal) return;
+    } catch (err) {
+      showError(`服务端蓝牙轮询失败：${err.message}`);
+      await sleep(600);
+    }
+    await sleep(S.paused ? 500 : 220);
+  }
+}
+
+function applyServerPoll(data) {
+  if (!S.server) return false;
+  if (data.session && S.session && data.session !== S.session) {
+    showError('服务端蓝牙会话已被其他页面接管。');
+    S.running = false;
+    S.mode = null;
+    S.server = null;
+    setButtons();
+    updateStatus();
+    return true;
+  }
+  const srv = S.server;
+  const wasConnected = srv.connected;
+  srv.connected = Boolean(data.connected);
+  srv.state = data.state || srv.state;
+  if (data.name) srv.name = data.name;
+  if (data.address) srv.address = data.address;
+  if (data.mtu != null) srv.mtu = data.mtu;
+  if (typeof data.paused === 'boolean') srv.paused = data.paused;
+  if (data.message) srv.message = data.message;
+  if (typeof data.frames === 'number') S.frames = data.frames;
+  if (typeof data.samples === 'number') S.samples = data.samples;
+  if (typeof data.next_cursor === 'number') srv.cursor = data.next_cursor;
+  if (typeof data.wave_t === 'number') srv.waveT = data.wave_t;
+
+  const engine = data.engine;
+  if (engine) {
+    if (engine.measured_rate != null) S.rateEst = Number(engine.measured_rate);
+    else if (data.device_rate) S.rateEst = Number(data.device_rate);
+    updateServerStats(engine);
+    if (typeof engine.windows === 'number') S.nWindows = engine.windows;
+  }
+
+  for (const sample of data.wave || []) {
+    S.wave.push({ t: sample.t, a: sample.a, g: sample.g, ang: sample.ang || null });
+  }
+  if (S.wave.length) {
+    const end = S.wave[S.wave.length - 1].t;
+    while (S.wave.length && S.wave[0].t < end - 2400) S.wave.shift();
+  }
+
+  for (const det of data.detections || []) {
+    showDetection(det);
+    addLogRow(det);
+  }
+
+  if (srv.connected && !wasConnected) {
+    clearError();
+    toast('服务端蓝牙已连接，正在等待 2 秒窗口…');
+    diagNote(`已连接 ${srv.name || srv.address || 'WT 设备'}（服务端 SDK 解析 0x55 0x61）。`);
+  }
+  if (!srv.connected && wasConnected) {
+    diagNote('服务端蓝牙链路已断开，SDK 正在自动重连…');
+  }
+
+  updateStatus();
+  setButtons();
+
+  if (srv.state === 'error') {
+    const message = srv.message || '服务端蓝牙连接失败';
+    if (srv.errorShown !== message) {
+      srv.errorShown = message;
+      showError(`服务端蓝牙：${message}`);
+    }
+    stopAll(false).catch(() => {});
+    return true;
+  }
+  return false;
+}
+
+async function disconnectServer() {
+  try {
+    await postJSON('/api/ble/disconnect', {});
+  } catch (err) {
+    /* server may already be gone */
+  }
+}
+
+async function discover(server) {
+  const rows = [];
+  let services = [];
+  try {
+    services = await server.getPrimaryServices();
+  } catch (err) {
+    rows.push(`枚举服务失败：${err.name || err}（将改用已知 UUID 逐个尝试）`);
+  }
+
+  const notifyCandidates = [];
+  const writeCandidates = [];
+  for (const svc of services) {
+    let chars = [];
+    try {
+      chars = await svc.getCharacteristics();
+    } catch (err) {
+      rows.push(`${shortUuid(svc.uuid)}：枚举特征失败（${err.name || err}）`);
+      continue;
+    }
+    for (const ch of chars) {
+      const p = ch.properties || {};
+      const props = [
+        p.notify ? 'notify' : '',
+        p.indicate ? 'indicate' : '',
+        p.read ? 'read' : '',
+        p.write ? 'write' : '',
+        p.writeWithoutResponse ? 'writeNoResp' : '',
+      ]
+        .filter(Boolean)
+        .join(',');
+      rows.push(`${shortUuid(svc.uuid)} / ${shortUuid(ch.uuid)}  ${props || '—'}`);
+      if (p.notify || p.indicate) {
+        notifyCandidates.push({ ch, svc, score: scoreNotify(svc.uuid, ch.uuid, p) });
+      }
+      if (p.write || p.writeWithoutResponse) {
+        writeCandidates.push({ ch, svc, score: scoreWrite(svc.uuid, ch.uuid, p) });
+      }
+    }
+  }
+
+  notifyCandidates.sort((a, b) => b.score - a.score);
+  writeCandidates.sort((a, b) => b.score - a.score);
+  let notify = notifyCandidates.length && notifyCandidates[0].score > 0
+    ? notifyCandidates[0].ch
+    : null;
+  let write = writeCandidates.length && writeCandidates[0].score > 0
+    ? writeCandidates[0].ch
+    : null;
+
+  if (!notify || !write) {
+    for (const spec of KNOWN_CHARS) {
+      if (notify && write) break;
+      let svc = services.find((s) => String(s.uuid).toLowerCase() === spec.service);
+      if (!svc) {
+        try {
+          svc = await server.getPrimaryService(spec.service);
+        } catch (err) {
+          continue;
+        }
+      }
+      if (!notify && spec.notify) {
+        try {
+          const ch = await svc.getCharacteristic(spec.notify);
+          if (ch.properties.notify || ch.properties.indicate) {
+            notify = ch;
+            rows.push(`${shortUuid(spec.service)}：按已知 UUID 取到通知特征 ${shortUuid(spec.notify)}`);
+          }
+        } catch (err) {
+          /* try the next known layout */
+        }
+      }
+      if (!write && spec.write) {
+        try {
+          write = await svc.getCharacteristic(spec.write);
+          rows.push(`${shortUuid(spec.service)}：按已知 UUID 取到写入特征 ${shortUuid(spec.write)}`);
+        } catch (err) {
+          /* device may be receive-only */
+        }
+      }
+    }
+  }
+
+  return { notify, write, rows, services };
+}
+
+function isDataService(serviceUuid) {
+  const su = String(serviceUuid).toLowerCase();
+  return [
+    '0000ffe5',
+    '0000ffe0',
+    '0000fff0',
+    '0000ff00',
+    '0000fee0',
+    '6e400001',
+    '49535343',
+  ].some((prefix) => su.startsWith(prefix));
+}
+
+function scoreNotify(serviceUuid, charUuid, props) {
+  const su = String(serviceUuid).toLowerCase();
+  const cu = String(charUuid).toLowerCase();
+  // Battery / device-information services also expose notify characteristics;
+  // never let those be mistaken for the 0x55 IMU stream.
+  if (!isDataService(su) && !cu.startsWith('0000ffe4') && !cu.startsWith('0000ffe1') && !cu.startsWith('6e400003')) {
+    return -1000;
+  }
+  let score = 0;
+  if (su.startsWith('0000ffe5')) score += 20;
+  if (cu.startsWith('0000ffe4')) score += 12;
+  if (cu.startsWith('0000ffe1')) score += 4;
+  if (props.notify) score += 3;
+  if (props.indicate) score += 1;
+  return score;
+}
+
+function scoreWrite(serviceUuid, charUuid, props) {
+  const su = String(serviceUuid).toLowerCase();
+  const cu = String(charUuid).toLowerCase();
+  if (!isDataService(su) && !cu.startsWith('0000ffe9') && !cu.startsWith('0000ffe1') && !cu.startsWith('6e400002')) {
+    return -1000;
+  }
+  let score = 0;
+  if (su.startsWith('0000ffe5')) score += 20;
+  if (cu.startsWith('0000ffe9')) score += 12;
+  if (cu.startsWith('0000ffe1')) score += 4;
+  if (props.write) score += 3;
+  if (props.writeWithoutResponse) score += 2;
+  return score;
+}
+
+function onDisconnected() {
+  if (S.disconnecting) return;
+  toast('设备已断开，请重新连接。');
+  stopAll(false);
+}
+
+async function disconnectGatt() {
+  S.disconnecting = true;
+  try {
+    if (S.notifyChar) {
+      try {
+        await S.notifyChar.stopNotifications();
+      } catch (err) {
+        /* already disconnected */
+      }
+    }
+    if (S.device && S.device.gatt && S.device.gatt.connected) {
+      S.device.gatt.disconnect();
+    }
+  } finally {
+    S.disconnecting = false;
+    S.notifyChar = null;
+    S.writeChar = null;
+  }
+}
+
+/* ------------------------------ frames ------------------------------ */
+function le16(frame, offset) {
+  const value = frame[offset] | (frame[offset + 1] << 8);
+  return value >= 32768 ? value - 65536 : value;
+}
+
+function sumOk(frame) {
+  let sum = 0;
+  for (let i = 0; i < frame.length - 1; i += 1) sum = (sum + frame[i]) & 0xff;
+  return sum === frame[frame.length - 1];
+}
+
+function onNotify(event) {
+  if (!S.running) return;
+  const view = event.target.value;
+  const chunk = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  S.bytes += chunk.length;
+  if (!S.firstHex) {
+    S.firstHex = Array.from(chunk.slice(0, 48))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join(' ');
+    diagNote(`首包字节：${S.firstHex}`);
+  }
+  const merged = new Uint8Array(S.raw.length + chunk.length);
+  merged.set(S.raw, 0);
+  merged.set(chunk, S.raw.length);
+  S.raw = merged;
+  const emitted = parseBuffer();
+  if (emitted > 0) {
+    const now = performance.now();
+    if (S.lastNotifyAt) {
+      const dt = now - S.lastNotifyAt;
+      if (dt > 8 && dt < 2000) {
+        const estimate = (emitted * 1000) / dt;
+        if (estimate > 20 && estimate < 400) {
+          S.rateEst = S.rateEst * 0.82 + estimate * 0.18;
+        }
+      }
+    }
+    S.lastNotifyAt = now;
+  }
+  updateStatus();
+}
+
+function parseBuffer() {
+  const buffer = S.raw;
+  let index = 0;
+  let emitted = 0;
+  while (index < buffer.length) {
+    if (buffer[index] !== 0x55) {
+      index += 1;
+      continue;
+    }
+    if (index + 1 >= buffer.length) break;
+    const type = buffer[index + 1];
+    const length = FRAME_LEN[type];
+    if (!length) {
+      index += 1;
+      continue;
+    }
+    if (index + length > buffer.length) break;
+    const frame = buffer.subarray(index, index + length);
+    if (type !== 0x61 && !sumOk(frame)) {
+      index += 1;
+      continue;
+    }
+    emitted += handleFrame(frame);
+    S.frames += 1;
+    index += length;
+  }
+  S.raw = buffer.slice(index);
+  if (S.raw.length > 8192) S.raw = S.raw.slice(-1024);
+  return emitted;
+}
+
+function handleFrame(frame) {
+  const type = frame[1];
+  const accScale = Number($('accRange').value) / 32768;
+  const gyroScale = Number($('gyroRange').value) / 32768;
+  const angleScale = 180 / 32768;
+
+  if (type === 0x61) {
+    emitSample(
+      [le16(frame, 2) * accScale, le16(frame, 4) * accScale, le16(frame, 6) * accScale],
+      [le16(frame, 8) * gyroScale, le16(frame, 10) * gyroScale, le16(frame, 12) * gyroScale],
+      [le16(frame, 14) * angleScale, le16(frame, 16) * angleScale, le16(frame, 18) * angleScale]
+    );
+    return 1;
+  }
+
+  const now = performance.now();
+  if (!S.pending) S.pending = { a: null, g: null, ang: null, aAt: 0, gAt: 0, angAt: 0 };
+  if (type === 0x51) {
+    clearTimeout(S.pendingTimer);
+    S.pendingTimer = null;
+    if (S.pending.a) flushPending(true);
+    S.pending.a = [le16(frame, 2) * accScale, le16(frame, 4) * accScale, le16(frame, 6) * accScale];
+    S.pending.aAt = now;
+    if (S.pending.g) {
+      S.pendingTimer = setTimeout(() => flushPending(true), 18);
+    }
+  } else if (type === 0x52) {
+    clearTimeout(S.pendingTimer);
+    S.pending.g = [le16(frame, 2) * gyroScale, le16(frame, 4) * gyroScale, le16(frame, 6) * gyroScale];
+    S.pending.gAt = now;
+    S.pendingTimer = setTimeout(() => flushPending(true), 18);
+  } else if (type === 0x53) {
+    S.pending.ang = [le16(frame, 2) * angleScale, le16(frame, 4) * angleScale, le16(frame, 6) * angleScale];
+    S.pending.angAt = now;
+    return flushPending(false);
+  }
+  return 0;
+}
+
+function flushPending(force) {
+  clearTimeout(S.pendingTimer);
+  S.pendingTimer = null;
+  const pending = S.pending;
+  if (!pending) return 0;
+  if (!pending.a || !pending.g) {
+    // Incomplete triplet: a late 0x51/0x52 may still complete it, so only a
+    // forced flush (timeout / next sample) is allowed to discard it.
+    if (force) S.pending = null;
+    return 0;
+  }
+  if (Math.abs(pending.aAt - pending.gAt) > 120) {
+    if (force) S.pending = null;
+    return 0;
+  }
+  const angle =
+    pending.ang && Math.abs(pending.angAt - pending.aAt) < 120 ? pending.ang : null;
+  S.pending = null;
+  emitSample(pending.a, pending.g, angle);
+  return 1;
+}
+
+function emitSample(acc, gyro, angle) {
+  if (!S.running || S.paused) return;
+  S.tSynth += 1000 / S.rateEst;
+  const sample = { t: S.tSynth, a: acc, g: gyro, ang: angle };
+  S.out.push(sample);
+  S.wave.push(sample);
+  S.samples += 1;
+  const cut = sample.t - 2200;
+  while (S.wave.length && S.wave[0].t < cut) S.wave.shift();
+  if (S.out.length > 600) S.out.splice(0, S.out.length - 600);
+}
+
+/* ------------------------------ push loop ------------------------------ */
+async function pushLoop() { const generation=S.session;
+  while (S.running && S.session===generation) {
+    if (S.paused || !S.out.length) {
+      await sleep(60);
+      continue;
+    }
+    const batch = S.out.splice(0, 80);
+    const payload = {
+      model_id: $("raceModel").value,
+      samples: batch.map((s) => [...s.a, ...s.g, ...(s.ang || [null, null, null])]),
+      times: batch.map((s) => s.t),
+      device_rate: S.rateEst,
+      session: S.session,
+    };
+    const started = performance.now();
+    try {
+      const res = await postJSON('/api/live/push', payload);
+      S.lastInterval = performance.now() - started;
+      if (!res.ok) throw new Error(res.error || '服务端返回错误');
+      if (!S.running || S.session!==generation) return; render(res);
+    } catch (err) {
+      showError(`实时推送失败：${err.message}`);
+      await sleep(400);
+    }
+    if (S.out.length > 900) S.out.splice(0, S.out.length - 900);
+    await sleep(18);
+  }
+}
+
+async function postJSON(path, body) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch (err) {
+    throw new Error(`服务端返回了非 JSON 响应（HTTP ${response.status}）`);
+  }
+  if (!response.ok && data.error) throw new Error(data.error);
+  return data;
+}
+
+async function resetServer() { race.reset();
+  const res = await postJSON('/api/live/reset', {
+    step_sec: Number($('stepInput').value) || S.step,
+    threshold: Number($('confInput').value) || S.threshold,
+    session: S.session,
+  });
+  if (!res.ok) throw new Error(res.error || '重置实时缓冲失败');
+  S.nWindows = 0;
+  S.lastDetection = null;
+  $('winStat').textContent = '0';
+  $('winBadge').textContent = '等待窗口';
+  $('resultHint').textContent = '正在填充 2 秒窗口…';
+}
+
+async function pollStatus() {
+  if (!S.running || S.mode === 'srv') return;
+  try {
+    const res = await fetch('/api/live/status');
+    const data = await res.json();
+    if (data.ok) updateServerStats(data);
+  } catch (err) {
+    /* push loop will surface errors */
+  }
+}
+
+/* ------------------------------ rendering ------------------------------ */
+function render(res) {
+  if (!res || !res.ok) return;
+  clearError();
+  updateServerStats(res);
+  for (const detection of res.detections || []) {
+    showDetection(detection);
+    addLogRow(detection);
+  }
+}
+
+function updateServerStats(res) {
+  if (typeof res.windows === 'number') {
+    S.nWindows = res.windows;
+    $('winStat').textContent = String(res.windows);
+  }
+  const rate = res.measured_rate != null ? res.measured_rate : S.rateEst;
+  $('fsStat').textContent = rate == null ? '—' : `${Number(rate).toFixed(1)} Hz`;
+  $('rateInfo').textContent =
+    rate == null
+      ? `本地估计 ${S.rateEst.toFixed(1)} Hz`
+      : `${Number(rate).toFixed(1)} Hz（本地 ${S.rateEst.toFixed(1)}）`;
+  $('rateInfo').style.color = rate != null && Number(rate) < 150 ? 'var(--warn)' : '';
+  $('stepStat').textContent = `${Number(res.config?.step_sec ?? res.step_sec ?? S.step).toFixed(2)} s`;
+  $('bufInfo').textContent =
+    res.buffered_seconds != null ? `${Number(res.buffered_seconds).toFixed(2)} s` : '—';
+  $('nextInfo').textContent =
+    res.next_window_in_ms != null ? `${Math.round(Number(res.next_window_in_ms))} ms` : '—';
+  if (res.windows > 0) {
+    $('winBadge').textContent = `已识别 ${res.windows} 个窗口`;
+    $('winBadge').className = 'pill pill-live';
+  } else if ((res.buffered_seconds || 0) > 0.2) {
+    $('winBadge').textContent = `填充中 ${Number(res.buffered_seconds).toFixed(1)} / 2.0 s`;
+    $('winBadge').className = 'pill';
+  }
+  if (res.last) {
+    $('latStat').textContent = `${Number(res.last.latency_ms).toFixed(1)} ms`;
+  }
+}
+
+function showDetection(det) { race.detect(det);
+  S.lastDetection = det;
+  const cls = $('curClass');
+  const meta = $('curMeta');
+  cls.classList.remove('idle', 'warn');
+  if (det.is_gesture) {
+    cls.textContent = gestureNames[det.predicted_MovementId];
+    cls.classList.remove('idle');
+  } else {
+    cls.textContent = '无明显手势';
+    cls.classList.add('idle');
+  }
+  const coverage = Number(det.samples_in_window || 0);
+  meta.textContent =
+    `置信度 ${(100*det.confidence).toFixed(1)}% · MovementId ${det.predicted_MovementId} · 窗口 ${det.window_start_s.toFixed(2)}–${det.window_end_s.toFixed(2)} s · ` +
+    `覆盖 ${coverage} 个原始样本 · 推理 ${Number(det.latency_ms).toFixed(1)} ms`;
+  $('resultHint').textContent =
+    `最新窗口结束于 ${det.window_end_s.toFixed(2)} s；活动段 ${Number(det.active_duration_s).toFixed(2)} s。`;
+  $('latStat').textContent = `${Number(det.latency_ms).toFixed(1)} ms`;
+  $('winBadge').textContent = `已识别 ${S.nWindows} 个窗口`;
+  $('winBadge').className = 'pill pill-live';
+
+  $('top3').innerHTML = (det.top3 || [])
+    .map(
+      (item, index) => `
+      <div class="prob-row">
+        <span>${gestureNames[item.movement_id]}${index === 0 ? ' · top1' : ''}</span>
+        <div class="prob-track"><div class="prob-fill" style="width:${Math.max(1, item.probability * 100).toFixed(1)}%"></div></div>
+        <span class="prob-val">${(item.probability * 100).toFixed(1)}%</span>
+      </div>`
+    )
+    .join('');
+
+  const grav = det.gravity_by === 'angle' ? '姿态角（Roll/Pitch/Yaw）' : '低通估计（无角度帧）';
+  $('gravInfo').textContent = grav;
+  $('activeInfo').textContent = `${Number(det.active_duration_s).toFixed(2)} s（${(Number(det.active_ratio) * 100).toFixed(0)}%）`;
+  $('accInfo').textContent = `${Number(det.acc_mag_peak).toFixed(2)} g`;
+  $('gyroInfo').textContent = `${Number(det.gyro_mag_peak).toFixed(0)} °/s`;
+}
+
+function addLogRow(det) {
+  const box = $('logList');
+  if (box.firstElementChild && box.firstElementChild.className === 'log-empty') box.innerHTML = '';
+  const row = document.createElement('div');
+  row.className = 'live-log-row';
+  const clock = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  const low = det.is_gesture ? '' : 'low';
+  row.innerHTML = `
+    <span class="tm">${clock}</span>
+    <span class="cl ${low}">${det.is_gesture ? 'MovementId ' + det.predicted_MovementId : '无明显手势（top1 ' + det.predicted_MovementId + '）'}</span>
+    <span class="cf">${(det.confidence * 100).toFixed(1)}%</span>
+    <span class="gr">${det.gravity_by === 'angle' ? 'angle' : 'lowpass'}</span>`;
+  box.prepend(row);
+  while (box.children.length > 80) box.removeChild(box.lastChild);
+}
+
+function updateStatus() {
+  $('frameInfo').textContent = `${S.frames} / ${S.samples}`;
+  if (S.mode === 'sim') {
+    $('devName').textContent = '模拟数据（无设备）';
+    $('charInfo').textContent = '—';
+    $('bleDot').className = 'dot on';
+    $('bleText').textContent = '模拟数据中';
+    $('bleBadge').textContent = '模拟模式';
+    $('bleBadge').className = 'pill pill-live';
+    return;
+  }
+  if (S.mode === 'srv') {
+    const srv = S.server || {};
+    const scanning = srv.state === 'scanning' || srv.state === 'starting';
+    const connecting = srv.state === 'connecting';
+    const on = S.running && srv.connected;
+    $('devName').textContent = srv.name || srv.address || '服务端蓝牙';
+    $('charInfo').textContent = srv.mtu ? `SDK · FFE4 / FFE9 · MTU ${srv.mtu}` : 'SDK · FFE4 / FFE9';
+    $('bleDot').className = on ? 'dot on' : 'dot';
+    $('bleText').textContent = on
+      ? S.paused
+        ? '已暂停'
+        : '服务端蓝牙已连接'
+      : scanning
+        ? '正在扫描设备…'
+        : connecting
+          ? '正在连接设备…'
+          : '服务端蓝牙未连接';
+    $('bleBadge').textContent = on
+      ? S.paused
+        ? '已暂停'
+        : '服务端蓝牙'
+      : scanning || connecting
+        ? '连接中'
+        : '未连接';
+    $('bleBadge').className = on
+      ? S.paused
+        ? 'pill pill-live warn'
+        : 'pill pill-live'
+      : 'pill pill-live off';
+    return;
+  }
+  $('devName').textContent = S.device ? S.device.name || 'WT 设备' : '—';
+  $('charInfo').textContent =
+    S.notifyUuid || S.writeUuid
+      ? `${shortUuid(S.notifyUuid) || '—'} / ${shortUuid(S.writeUuid) || '—'}`
+      : '—';
+  if (S.running) {
+    $('bleDot').className = 'dot on';
+    $('bleText').textContent = S.paused ? '已暂停' : '蓝牙已连接';
+    $('bleBadge').textContent = S.paused ? '已暂停' : '已连接';
+    $('bleBadge').className = S.paused ? 'pill pill-live warn' : 'pill pill-live';
+  } else {
+    $('bleDot').className = 'dot';
+    $('bleText').textContent = '蓝牙未连接';
+    $('bleBadge').textContent = '未连接';
+    $('bleBadge').className = 'pill pill-live off';
+  }
+}
+
+function setButtons() {
+  const webReadWrite = S.mode === 'ble' && !!S.writeChar;
+  const serverReadWrite = S.mode === 'srv' && !!S.server && !!S.server.connected;
+  $('connectBtn').disabled = S.running || S.connecting;
+  $('simBtn').disabled = S.running || S.connecting;
+  $('rateBtn').disabled = !(webReadWrite || serverReadWrite);
+  $('saveBtn').disabled = !(webReadWrite || serverReadWrite);
+  $('pauseBtn').disabled = !S.running;
+  $('stopBtn').disabled = !S.running;
+  $('pauseBtn').textContent = S.paused ? '继续' : '暂停';
+}
+
+/* ------------------------------ waveform ------------------------------ */
+function gravityBody(angle) {
+  const r = angle[0] * DEG2RAD;
+  const p = angle[1] * DEG2RAD;
+  const y = angle[2] * DEG2RAD;
+  const cr = Math.cos(r);
+  const sr = Math.sin(r);
+  const cp = Math.cos(p);
+  const sp = Math.sin(p);
+  const cy = Math.cos(y);
+  const sy = Math.sin(y);
+  return [cy * sp * cr + sy * sr, sy * sp * cr - cy * sr, cp * cr];
+}
+
+function linearAcc(sample) {
+  if (!sample.ang) return sample.a;
+  const gb = gravityBody(sample.ang);
+  return [sample.a[0] - gb[0], sample.a[1] - gb[1], sample.a[2] - gb[2]];
+}
+
+function draw(){drawTelemetry(false);drawTelemetry(true);}
+function drawTelemetry(gyroChart) {
+  const canvas = $(gyroChart?"gyroWave":"wave");
+  const dpr = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) return;
+  if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  ctx.strokeStyle = '#172338';
+  ctx.lineWidth = 1;
+  for (let k = 0; k <= 4; k += 1) {
+    const y = 12 + ((height - 24) * k) / 4;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+  }
+
+  const data = S.wave;
+  if (data.length < 3) {
+    ctx.fillStyle = '#6b7ba3';
+    ctx.font = '13px "Microsoft YaHei", sans-serif';
+    ctx.fillText('等待数据…', 14, height / 2);
+    $('waveMeta').textContent = '等待数据…';
+    return;
+  }
+
+  const end = data[data.length - 1].t;
+  const start = end - 2000;
+  const visible = data.filter((s) => s.t >= start);
+  const lin = visible.map(linearAcc);
+  let accPeak = 0.4;
+  let gyroPeak = 40;
+  for (const v of lin) accPeak = Math.max(accPeak, ...v.map(Math.abs));
+  for (const s of visible) gyroPeak = Math.max(gyroPeak, ...s.g.map(Math.abs));
+  const accScale = Math.min(8, Math.ceil(accPeak * 1.15 * 2) / 2);
+  const gyroScale = Math.min(1200, Math.ceil(gyroPeak * 1.15 / 50) * 50);
+
+  const yOf = (value, scale) =>
+    height / 2 - Math.max(-1.2, Math.min(1.2, value / scale)) * (height / 2 - 14);
+
+  const series = [
+    { values: lin.map((v) => v[0]), scale: accScale, color: '#5eead4', dash: [] },
+    { values: lin.map((v) => v[1]), scale: accScale, color: '#38bdf8', dash: [] },
+    { values: lin.map((v) => v[2]), scale: accScale, color: '#fbbf24', dash: [] },
+    { values: visible.map((s) => s.g[0]), scale: gyroScale, color: '#5eead4', dash: [4, 3] },
+    { values: visible.map((s) => s.g[1]), scale: gyroScale, color: '#38bdf8', dash: [4, 3] },
+    { values: visible.map((s) => s.g[2]), scale: gyroScale, color: '#fbbf24', dash: [4, 3] },
+  ];
+
+  for (const s of (gyroChart?series.slice(3):series.slice(0,3))) {
+    ctx.beginPath();
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash(s.dash);
+    s.values.forEach((value, index) => {
+      const x = ((visible[index].t - start) / 2000) * width;
+      const y = yOf(value, s.scale);
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  const grav = S.lastDetection
+    ? S.lastDetection.gravity_by === 'angle'
+      ? '姿态角'
+      : '低通'
+    : S.mode === 'sim'
+      ? '仿真姿态角'
+      : '等待窗口';
+  $('waveMeta').textContent =
+    `线性加速度 ±${accScale.toFixed(1)} g（实线）· 角速度 ±${gyroScale.toFixed(0)} °/s（虚线）· ` +
+    `去重力：${grav} · 本地估计 ${S.rateEst.toFixed(1)} Hz`;
+}
+
+/* ------------------------------ commands ------------------------------ */
+async function writeCommand(bytes, label) {
+  if (!S.writeChar) throw new Error('设备的写入特征不可用');
+  const data = new Uint8Array(bytes);
+  const props = S.writeChar.properties || {};
+  if (props.writeWithoutResponse && S.writeChar.writeValueWithoutResponse) {
+    await S.writeChar.writeValueWithoutResponse(data);
+  } else if (S.writeChar.writeValueWithResponse) {
+    await S.writeChar.writeValueWithResponse(data);
+  } else if (S.writeChar.writeValue) {
+    await S.writeChar.writeValue(data);
+  } else {
+    throw new Error('该特征不支持写入');
+  }
+  diagNote(`已发送 ${label}：${hexBytes(data)}`);
+}
+
+async function sendOutputRate(showToast) {
+  const code = Number($('outRate').value) === 10 ? 0x0a : 0x09;
+  const rate = code === 0x0a ? 200 : 100;
+  if (S.mode === 'srv') {
+    const res = await postJSON('/api/ble/command', { action: 'rate', value: rate });
+    if (!res.ok) throw new Error(res.error || '服务端指令失败');
+    S.rate = rate;
+    S.rateEst = rate;
+    diagNote(`服务端已下发输出速率 ${rate} Hz 指令。`);
+    if (showToast) toast(`服务端已发送 ${rate} Hz 指令；建议再点“保存设置”。`);
+    return;
+  }
+  // Official WitMotion BLE command: FF AA 03 <rate code> 00.
+  await writeCommand([0xff, 0xaa, 0x03, code, 0x00], `输出速率 ${rate} Hz`);
+  S.rate = rate;
+  S.rateEst = rate;
+  if (showToast) toast(`已发送 ${rate} Hz 指令；建议再点“保存设置”。`);
+}
+
+async function saveSettings() {
+  if (S.mode === 'srv') {
+    const res = await postJSON('/api/ble/command', { action: 'save' });
+    if (!res.ok) throw new Error(res.error || '服务端保存指令失败');
+    diagNote('服务端已下发保存设置指令。');
+    toast('已发送保存指令，必要时给传感器断电重启。');
+    return;
+  }
+  // Official WitMotion save command: FF AA 00 00 00.
+  await writeCommand([0xff, 0xaa, 0x00, 0x00, 0x00], '保存设置');
+  toast('已发送保存指令，必要时给传感器断电重启。');
+}
+
+function hexBytes(bytes) {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
+    .join(' ');
+}
+
+/* ------------------------------ simulation ------------------------------ */
+async function startSimulation() {
+  try {
+    if (S.running) await stopAll(true);
+    clearError();
+    S.mode = 'sim';
+    S.session = makeSession();
+    S.running = true;
+    S.paused = false;
+    S.device = null;
+    S.notifyChar = null;
+    S.writeChar = null;
+    S.tSynth = 0;
+    S.rate = 200;
+    S.rateEst = 200;
+    S.samples = 0;
+    S.frames = 0;
+    S.out = [];
+    S.wave = [];
+    S.nWindows = 0;
+    S.lastDetection = null;
+    S.simTime = 0;
+    S.simPrevAng = [0, 0, 0];
+    await resetServer();
+    setButtons();
+    updateStatus();
+    renderDiag(
+      ['模拟模式：生成 200 Hz 的加速度 / 角速度 / 姿态角。', '数据走与蓝牙完全相同的推送与特征链路。'],
+      '无需硬件即可验证实时识别'
+    );
+    S.simTimer = setInterval(simTick, 20);
+    pushLoop();
+    toast('模拟数据已启动，等待 2 秒窗口…');
+  } catch (err) {
+    showError(`启动模拟失败：${err.message}`);
+    S.running = false;
+    S.mode = null;
+    setButtons();
+  }
+}
+
+function simTick() {
+  if (!S.running || S.mode !== 'sim' || S.paused) return;
+  const dt = 0.005;
+  for (let k = 0; k < 4; k += 1) {
+    const t = S.simTime;
+    S.simTime += dt;
+    const phase = t % 3.0;
+    const env = phase < 1.2 ? Math.sin((Math.PI * phase) / 1.2) ** 2 : 0;
+    const ang = [
+      18 * env * Math.sin(2 * Math.PI * 1.3 * t),
+      12 * env * Math.cos(2 * Math.PI * 1.0 * t),
+      24 * env * Math.sin(2 * Math.PI * 0.7 * t),
+    ];
+    const gb = gravityBody(ang);
+    const noise = () => (Math.random() - 0.5) * 0.012;
+    const acc = [
+      0.7 * env * Math.sin(2 * Math.PI * 1.6 * t) + gb[0] + noise(),
+      0.5 * env * Math.cos(2 * Math.PI * 1.1 * t) + gb[1] + noise(),
+      0.35 * env * Math.sin(2 * Math.PI * 0.9 * t) + gb[2] + noise(),
+    ];
+    const prev = S.simPrevAng;
+    const gyro = [
+      (ang[0] - prev[0]) / dt,
+      (ang[1] - prev[1]) / dt,
+      (ang[2] - prev[2]) / dt,
+    ];
+    S.simPrevAng = ang;
+    S.frames += 1;
+    emitSample(acc, gyro, ang);
+  }
+  updateStatus();
+}
+
+/* ------------------------------ lifecycle ------------------------------ */
+function togglePause() {
+  if (!S.running) return;
+  S.paused = !S.paused;
+  if (S.mode === 'srv') {
+    postJSON('/api/ble/pause', { paused: S.paused }).catch((err) =>
+      showError(`暂停失败：${err.message}`)
+    );
+    diagNote(S.paused ? '已暂停：服务端继续接收 BLE 数据但不推送窗口。' : '已继续：服务端恢复推送窗口。');
+    if (!S.paused) {
+      S.wave = [];
+      resetServer()
+        .then(() => diagNote('已继续：缓冲已重置，等待新的 2 秒窗口。'))
+        .catch((err) => showError(err.message));
+    }
+    setButtons();
+    updateStatus();
+    return;
+  }
+  if (S.paused) {
+    S.out = [];
+    diagNote('已暂停：继续接收 BLE 数据但不推送窗口。');
+  } else {
+    S.wave = [];
+    resetServer()
+      .then(() => diagNote('已继续：缓冲已重置，等待新的 2 秒窗口。'))
+      .catch((err) => showError(err.message));
+  }
+  setButtons();
+  updateStatus();
+}
+
+async function stopAll(disconnect) { race.reset();
+  const serverMode = S.mode === 'srv';
+  S.running = false;
+  S.paused = false;
+  if (S.simTimer) {
+    clearInterval(S.simTimer);
+    S.simTimer = null;
+  }
+  clearTimeout(S.pendingTimer);
+  S.pendingTimer = null;
+  S.pending = null;
+  S.out = [];
+  S.wave = [];
+  S.frames = 0;
+  S.samples = 0;
+  S.bytes = 0;
+  S.firstHex = '';
+  if (serverMode) {
+    await disconnectServer();
+  } else if (disconnect) {
+    await disconnectGatt();
+  }
+  if (S.mode) {
+    try {
+      await postJSON('/api/live/reset', { session: S.session });
+    } catch (err) {
+      /* server may be gone */
+    }
+  }
+  S.mode = null;
+  S.device = null;
+  S.notifyUuid = '';
+  S.writeUuid = '';
+  S.server = null;
+  setButtons();
+  updateStatus();
+  $('winBadge').textContent = '等待窗口';
+  $('winBadge').className = 'pill';
+  $('resultHint').textContent = '连接设备后，填满 2 秒窗口开始识别。';
+  $('curClass').textContent = '—';
+  $('curClass').className = 'live-class idle';
+  $('curMeta').textContent = '等待数据…';
+  $('top3').innerHTML = '<div class="muted small">暂无结果</div>';
+  $('latStat').textContent = '—';
+  $('winStat').textContent = '0';
+  $('fsStat').textContent = '—';
+  $('frameInfo').textContent = '0 / 0';
+  $('bufInfo').textContent = '—';
+  $('nextInfo').textContent = '—';
+  $('rateInfo').textContent = '—';
+  $('gravInfo').textContent = '—';
+  $('activeInfo').textContent = '—';
+  $('accInfo').textContent = '—';
+  $('gyroInfo').textContent = '—';
+  $('waveMeta').textContent = '等待数据…';
+}
+
+/* ------------------------------ misc ------------------------------ */
+function showError(message) {
+  const box = $('errorBox');
+  box.textContent = message;
+  box.classList.remove('hidden');
+  toast(message);
+}
+
+function clearError() {
+  const box = $('errorBox');
+  box.textContent = '';
+  box.classList.add('hidden');
+}
+
+function renderDiag(rows, note) {
+  const box = $('diag');
+  box.textContent = '';
+  if (note) {
+    const noteEl = document.createElement('div');
+    noteEl.className = 'diag-note';
+    noteEl.textContent = note;
+    box.appendChild(noteEl);
+  }
+  for (const row of rows || []) {
+    const line = document.createElement('div');
+    line.textContent = row;
+    box.appendChild(line);
+  }
+}
+
+function diagNote(message) {
+  const box = $('diag');
+  const line = document.createElement('div');
+  line.className = 'diag-note';
+  line.textContent = message;
+  box.appendChild(line);
+  box.scrollTop = box.scrollHeight;
+}
+
+function shortUuid(uuid) {
+  if (!uuid) return '';
+  const text = String(uuid).toLowerCase();
+  const match = text.match(/^0000([0-9a-f]{4})-/);
+  return match ? match[1].toUpperCase() : text.slice(0, 8).toUpperCase();
+}
+
+function makeSession() {
+  return `live-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function describeError(err) {
+  const name = (err && err.name) || 'Error';
+  const message = (err && err.message) || String(err);
+  const hints = {
+    NotFoundError: '没有选中设备，或设备没有在广播。确认 IMU 已上电，且没有被手机 App / 上位机占用。',
+    SecurityError: '浏览器要求安全上下文：请用 http://127.0.0.1 或 http://localhost 打开本页。',
+    NetworkError:
+      'GATT 连接失败：设备被其他程序占用、距离过远，或刚断开。关闭手机 App / 维特上位机，给 IMU 断电重启后再试。',
+    NotSupportedError: '系统或蓝牙适配器不支持 BLE，或页面不在安全上下文。',
+    NotAllowedError: '浏览器拒绝了请求（弹窗被关闭或蓝牙权限被禁用）。',
+    InvalidStateError: '该设备已在连接中，请先断开再重试。',
+    AbortError: '连接被取消。',
+  };
+  return `${name}: ${message}${hints[name] ? `\n提示：${hints[name]}` : ''}`;
+}
+
+let toastTimer = null;
+function toast(message) {
+  const element = $('toast');
+  element.textContent = message;
+  element.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => element.classList.remove('show'), 2600);
+}
+
+init();
+
+
+const gestureNames=['','向上滑','向下滑','顺时针画圈','逆时针画圈','双击','单击','向左滑','向右滑','连续左右滑','无动作'];
+fetch('/api/models').then(r=>r.json()).then(data=>{for(const [id,name] of Object.entries(data.models)){if(id!=='kpy')$('raceModel').add(new Option(name,id));}}).catch(e=>showError('模型列表读取失败'));
+$('raceModel').onchange=async()=>{await stopAll(true);$('resultHint').textContent='已切换模型，请连接设备或启动模拟数据';};

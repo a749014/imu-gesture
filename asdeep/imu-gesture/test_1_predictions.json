@@ -1,0 +1,182 @@
+[
+  {
+    "trial_id": "test_1_grouped.csv#group-00001",
+    "movement_id": 7,
+    "label": "向左滑",
+    "confidence": 0.527889609336853,
+    "idle": false,
+    "gyro_std": 1.2744680643081665,
+    "accel_std": 6.9660210609436035
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00002",
+    "movement_id": 7,
+    "label": "向左滑",
+    "confidence": 0.7797477841377258,
+    "idle": false,
+    "gyro_std": 1.3232256174087524,
+    "accel_std": 8.575179100036621
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00003",
+    "movement_id": 8,
+    "label": "向右滑",
+    "confidence": 0.44857168197631836,
+    "idle": false,
+    "gyro_std": 1.6340056657791138,
+    "accel_std": 8.292349815368652
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00004",
+    "movement_id": 5,
+    "label": "双击",
+    "confidence": 0.3857024908065796,
+    "idle": false,
+    "gyro_std": 1.9722474813461304,
+    "accel_std": 8.641440391540527
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00005",
+    "movement_id": 5,
+    "label": "双击",
+    "confidence": 0.6756407022476196,
+    "idle": false,
+    "gyro_std": 1.8457376956939697,
+    "accel_std": 10.680017471313477
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00006",
+    "movement_id": 5,
+    "label": "双击",
+    "confidence": 0.6459224820137024,
+    "idle": false,
+    "gyro_std": 1.9344072341918945,
+    "accel_std": 9.209938049316406
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00007",
+    "movement_id": 7,
+    "label": "向左滑",
+    "confidence": 0.9426972270011902,
+    "idle": false,
+    "gyro_std": 1.9531974792480469,
+    "accel_std": 8.58834457397461
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00008",
+    "movement_id": 8,
+    "label": "向右滑",
+    "confidence": 0.9069574475288391,
+    "idle": false,
+    "gyro_std": 1.6733739376068115,
+    "accel_std": 8.314518928527832
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00009",
+    "movement_id": 9,
+    "label": "连续左右滑",
+    "confidence": 0.9035332798957825,
+    "idle": false,
+    "gyro_std": 2.1209278106689453,
+    "accel_std": 8.969657897949219
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00010",
+    "movement_id": 10,
+    "label": "无动作",
+    "confidence": 0.3002721071243286,
+    "idle": true,
+    "gyro_std": 0.059514716267585754,
+    "accel_std": 0.17493197321891785
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00011",
+    "movement_id": 1,
+    "label": "向上滑",
+    "confidence": 0.8415024280548096,
+    "idle": false,
+    "gyro_std": 0.26476946473121643,
+    "accel_std": 2.785114049911499
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00012",
+    "movement_id": 8,
+    "label": "向右滑",
+    "confidence": 0.4931751787662506,
+    "idle": false,
+    "gyro_std": 0.18562649190425873,
+    "accel_std": 0.7670930027961731
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00013",
+    "movement_id": 6,
+    "label": "单击",
+    "confidence": 0.8062089085578918,
+    "idle": false,
+    "gyro_std": 0.38478198647499084,
+    "accel_std": 0.5339035987854004
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00014",
+    "movement_id": 3,
+    "label": "顺时针画圈",
+    "confidence": 0.4039008319377899,
+    "idle": false,
+    "gyro_std": 0.5989444255828857,
+    "accel_std": 1.770580768585205
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00015",
+    "movement_id": 5,
+    "label": "双击",
+    "confidence": 0.9326599836349487,
+    "idle": false,
+    "gyro_std": 1.6392042636871338,
+    "accel_std": 5.893773078918457
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00016",
+    "movement_id": 1,
+    "label": "向上滑",
+    "confidence": 0.6622158288955688,
+    "idle": false,
+    "gyro_std": 0.6794754862785339,
+    "accel_std": 2.6683616638183594
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00017",
+    "movement_id": 7,
+    "label": "向左滑",
+    "confidence": 0.5162868499755859,
+    "idle": false,
+    "gyro_std": 0.7624822854995728,
+    "accel_std": 2.5472357273101807
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00018",
+    "movement_id": 8,
+    "label": "向右滑",
+    "confidence": 0.9661598205566406,
+    "idle": false,
+    "gyro_std": 0.815502405166626,
+    "accel_std": 2.9813785552978516
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00019",
+    "movement_id": 9,
+    "label": "连续左右滑",
+    "confidence": 0.7502936124801636,
+    "idle": false,
+    "gyro_std": 1.3329405784606934,
+    "accel_std": 4.2594990730285645
+  },
+  {
+    "trial_id": "test_1_grouped.csv#group-00020",
+    "movement_id": 10,
+    "label": "无动作",
+    "confidence": 0.6331682801246643,
+    "idle": true,
+    "gyro_std": 0.017794374376535416,
+    "accel_std": 0.09170792996883392
+  }
+]

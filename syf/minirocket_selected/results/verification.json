@@ -1,0 +1,24 @@
+{
+  "passed": [
+    "all 515 held-out predictions reproduced by CLI",
+    "inference succeeds with only selected channel columns and masks",
+    "inference succeeds without MovementId and with shuffled column order",
+    "Python window API matches selected-only CSV interface",
+    "proxy groups do not overlap between development and holdout",
+    "single transform parameter tuple and one ridge head; 4 inputs, 9996 encoded features",
+    "all Python sources compile"
+  ],
+  "deployed_channels": [
+    "lin_acc_x",
+    "lin_acc_z",
+    "lin_acc_mag",
+    "angle_rel_z"
+  ],
+  "deployed_classifier_shape": [
+    10,
+    9996
+  ],
+  "delivered_model_files": [
+    "models/minirocket.joblib"
+  ]
+}

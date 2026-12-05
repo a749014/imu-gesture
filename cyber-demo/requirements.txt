@@ -1,0 +1,3 @@
+# cyber-demo 多模型适配层依赖（被 kpy-racing/demo_kpy/server.py 引用）
+numpy>=1.24,<3
+torch>=2.0,<3

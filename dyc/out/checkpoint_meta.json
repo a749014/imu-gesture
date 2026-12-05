@@ -1,0 +1,634 @@
+[
+  {
+    "run": "a9-20261130-180852",
+    "in_ch": 9,
+    "n_classes": 9,
+    "labels": [
+      "向上滑",
+      "向下滑",
+      "顺时针画圈",
+      "逆时针画圈",
+      "双击",
+      "单击",
+      "向左滑",
+      "向右滑",
+      "连续左右滑"
+    ],
+    "window_size": 400,
+    "stride": 40,
+    "sample_rate": 200,
+    "accel_unit": "m_s2",
+    "gyro_unit": "deg",
+    "gravity_compensation": true,
+    "extra": {
+      "preprocessing": "per-window-zscore",
+      "channels": "acc+gyro+angle_rel"
+    },
+    "mean": [
+      0.0,
+      -0.0,
+      0.0,
+      -0.0,
+      -0.0,
+      0.0,
+      -0.0,
+      -0.0,
+      -0.0
+    ],
+    "std": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "n_params": 77004,
+    "ckpt_keys": [
+      "state_dict",
+      "in_ch",
+      "config",
+      "mean",
+      "std",
+      "extra"
+    ],
+    "tensor_shapes": {
+      "features.0.conv.weight": [
+        32,
+        9,
+        5
+      ],
+      "features.0.conv.bias": [
+        32
+      ],
+      "features.0.bn.weight": [
+        32
+      ],
+      "features.0.bn.bias": [
+        32
+      ],
+      "features.0.bn.running_mean": [
+        32
+      ],
+      "features.0.bn.running_var": [
+        32
+      ],
+      "features.0.bn.num_batches_tracked": [],
+      "features.1.conv.weight": [
+        64,
+        32,
+        5
+      ],
+      "features.1.conv.bias": [
+        64
+      ],
+      "features.1.bn.weight": [
+        64
+      ],
+      "features.1.bn.bias": [
+        64
+      ],
+      "features.1.bn.running_mean": [
+        64
+      ],
+      "features.1.bn.running_var": [
+        64
+      ],
+      "features.1.bn.num_batches_tracked": [],
+      "features.2.conv.weight": [
+        64,
+        64,
+        3
+      ],
+      "features.2.conv.bias": [
+        64
+      ],
+      "features.2.bn.weight": [
+        64
+      ],
+      "features.2.bn.bias": [
+        64
+      ],
+      "features.2.bn.running_mean": [
+        64
+      ],
+      "features.2.bn.running_var": [
+        64
+      ],
+      "features.2.bn.num_batches_tracked": [],
+      "gru.weight_ih_l0": [
+        192,
+        64
+      ],
+      "gru.weight_hh_l0": [
+        192,
+        64
+      ],
+      "gru.bias_ih_l0": [
+        192
+      ],
+      "gru.bias_hh_l0": [
+        192
+      ],
+      "gru.weight_ih_l0_reverse": [
+        192,
+        64
+      ],
+      "gru.weight_hh_l0_reverse": [
+        192,
+        64
+      ],
+      "gru.bias_ih_l0_reverse": [
+        192
+      ],
+      "gru.bias_hh_l0_reverse": [
+        192
+      ],
+      "head.weight": [
+        9,
+        256
+      ],
+      "head.bias": [
+        9
+      ]
+    }
+  },
+  {
+    "run": "a9-20261130-181016",
+    "in_ch": 9,
+    "n_classes": 10,
+    "labels": [
+      "向上滑",
+      "向下滑",
+      "顺时针画圈",
+      "逆时针画圈",
+      "双击",
+      "单击",
+      "向左滑",
+      "向右滑",
+      "连续左右滑",
+      "无动作"
+    ],
+    "window_size": 400,
+    "stride": 40,
+    "sample_rate": 200,
+    "accel_unit": "m_s2",
+    "gyro_unit": "deg",
+    "gravity_compensation": true,
+    "extra": {
+      "preprocessing": "per-window-zscore",
+      "channels": "acc+gyro+angle_rel"
+    },
+    "mean": [
+      -0.0,
+      0.0,
+      0.0,
+      -0.0,
+      -0.0,
+      0.0,
+      -0.0,
+      -0.0,
+      -0.0
+    ],
+    "std": [
+      0.9977999925613403,
+      0.9865999817848206,
+      0.9835000038146973,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.9997000098228455,
+      1.0
+    ],
+    "n_params": 77261,
+    "ckpt_keys": [
+      "state_dict",
+      "in_ch",
+      "config",
+      "mean",
+      "std",
+      "extra"
+    ],
+    "tensor_shapes": {
+      "features.0.conv.weight": [
+        32,
+        9,
+        5
+      ],
+      "features.0.conv.bias": [
+        32
+      ],
+      "features.0.bn.weight": [
+        32
+      ],
+      "features.0.bn.bias": [
+        32
+      ],
+      "features.0.bn.running_mean": [
+        32
+      ],
+      "features.0.bn.running_var": [
+        32
+      ],
+      "features.0.bn.num_batches_tracked": [],
+      "features.1.conv.weight": [
+        64,
+        32,
+        5
+      ],
+      "features.1.conv.bias": [
+        64
+      ],
+      "features.1.bn.weight": [
+        64
+      ],
+      "features.1.bn.bias": [
+        64
+      ],
+      "features.1.bn.running_mean": [
+        64
+      ],
+      "features.1.bn.running_var": [
+        64
+      ],
+      "features.1.bn.num_batches_tracked": [],
+      "features.2.conv.weight": [
+        64,
+        64,
+        3
+      ],
+      "features.2.conv.bias": [
+        64
+      ],
+      "features.2.bn.weight": [
+        64
+      ],
+      "features.2.bn.bias": [
+        64
+      ],
+      "features.2.bn.running_mean": [
+        64
+      ],
+      "features.2.bn.running_var": [
+        64
+      ],
+      "features.2.bn.num_batches_tracked": [],
+      "gru.weight_ih_l0": [
+        192,
+        64
+      ],
+      "gru.weight_hh_l0": [
+        192,
+        64
+      ],
+      "gru.bias_ih_l0": [
+        192
+      ],
+      "gru.bias_hh_l0": [
+        192
+      ],
+      "gru.weight_ih_l0_reverse": [
+        192,
+        64
+      ],
+      "gru.weight_hh_l0_reverse": [
+        192,
+        64
+      ],
+      "gru.bias_ih_l0_reverse": [
+        192
+      ],
+      "gru.bias_hh_l0_reverse": [
+        192
+      ],
+      "head.weight": [
+        10,
+        256
+      ],
+      "head.bias": [
+        10
+      ]
+    }
+  },
+  {
+    "run": "a9-20261130-181233",
+    "in_ch": 9,
+    "n_classes": 10,
+    "labels": [
+      "向上滑",
+      "向下滑",
+      "顺时针画圈",
+      "逆时针画圈",
+      "双击",
+      "单击",
+      "向左滑",
+      "向右滑",
+      "连续左右滑",
+      "无动作"
+    ],
+    "window_size": 400,
+    "stride": 40,
+    "sample_rate": 200,
+    "accel_unit": "m_s2",
+    "gyro_unit": "deg",
+    "gravity_compensation": true,
+    "extra": {
+      "preprocessing": "per-window-zscore",
+      "channels": "acc+gyro+angle_rel"
+    },
+    "mean": [
+      0.0,
+      0.0,
+      0.0,
+      -0.0,
+      0.0,
+      0.0,
+      0.26350000500679016,
+      0.06769999861717224,
+      0.01850000023841858
+    ],
+    "std": [
+      0.9973999857902527,
+      0.9861000180244446,
+      0.9829000234603882,
+      0.9995999932289124,
+      0.9997000098228455,
+      0.9997000098228455,
+      0.48019999265670776,
+      0.14920000731945038,
+      0.33059999346733093
+    ],
+    "n_params": 77261,
+    "ckpt_keys": [
+      "state_dict",
+      "in_ch",
+      "config",
+      "mean",
+      "std",
+      "extra"
+    ],
+    "tensor_shapes": {
+      "features.0.conv.weight": [
+        32,
+        9,
+        5
+      ],
+      "features.0.conv.bias": [
+        32
+      ],
+      "features.0.bn.weight": [
+        32
+      ],
+      "features.0.bn.bias": [
+        32
+      ],
+      "features.0.bn.running_mean": [
+        32
+      ],
+      "features.0.bn.running_var": [
+        32
+      ],
+      "features.0.bn.num_batches_tracked": [],
+      "features.1.conv.weight": [
+        64,
+        32,
+        5
+      ],
+      "features.1.conv.bias": [
+        64
+      ],
+      "features.1.bn.weight": [
+        64
+      ],
+      "features.1.bn.bias": [
+        64
+      ],
+      "features.1.bn.running_mean": [
+        64
+      ],
+      "features.1.bn.running_var": [
+        64
+      ],
+      "features.1.bn.num_batches_tracked": [],
+      "features.2.conv.weight": [
+        64,
+        64,
+        3
+      ],
+      "features.2.conv.bias": [
+        64
+      ],
+      "features.2.bn.weight": [
+        64
+      ],
+      "features.2.bn.bias": [
+        64
+      ],
+      "features.2.bn.running_mean": [
+        64
+      ],
+      "features.2.bn.running_var": [
+        64
+      ],
+      "features.2.bn.num_batches_tracked": [],
+      "gru.weight_ih_l0": [
+        192,
+        64
+      ],
+      "gru.weight_hh_l0": [
+        192,
+        64
+      ],
+      "gru.bias_ih_l0": [
+        192
+      ],
+      "gru.bias_hh_l0": [
+        192
+      ],
+      "gru.weight_ih_l0_reverse": [
+        192,
+        64
+      ],
+      "gru.weight_hh_l0_reverse": [
+        192,
+        64
+      ],
+      "gru.bias_ih_l0_reverse": [
+        192
+      ],
+      "gru.bias_hh_l0_reverse": [
+        192
+      ],
+      "head.weight": [
+        10,
+        256
+      ],
+      "head.bias": [
+        10
+      ]
+    }
+  },
+  {
+    "run": "a9-20261130-181743",
+    "in_ch": 9,
+    "n_classes": 10,
+    "labels": [
+      "向上滑",
+      "向下滑",
+      "顺时针画圈",
+      "逆时针画圈",
+      "双击",
+      "单击",
+      "向左滑",
+      "向右滑",
+      "连续左右滑",
+      "无动作"
+    ],
+    "window_size": 400,
+    "stride": 40,
+    "sample_rate": 200,
+    "accel_unit": "m_s2",
+    "gyro_unit": "deg",
+    "gravity_compensation": true,
+    "extra": {
+      "preprocessing": "per-window-zscore",
+      "channels": "acc+gyro+angle_rel",
+      "norm": "full"
+    },
+    "mean": [
+      -0.0,
+      0.0,
+      0.0,
+      -0.0,
+      -0.0,
+      0.0,
+      -0.0,
+      -0.0,
+      -0.0
+    ],
+    "std": [
+      0.9977999925613403,
+      0.9865999817848206,
+      0.9835000038146973,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.9997000098228455,
+      1.0
+    ],
+    "n_params": 77261,
+    "ckpt_keys": [
+      "state_dict",
+      "in_ch",
+      "config",
+      "mean",
+      "std",
+      "extra"
+    ],
+    "tensor_shapes": {
+      "features.0.conv.weight": [
+        32,
+        9,
+        5
+      ],
+      "features.0.conv.bias": [
+        32
+      ],
+      "features.0.bn.weight": [
+        32
+      ],
+      "features.0.bn.bias": [
+        32
+      ],
+      "features.0.bn.running_mean": [
+        32
+      ],
+      "features.0.bn.running_var": [
+        32
+      ],
+      "features.0.bn.num_batches_tracked": [],
+      "features.1.conv.weight": [
+        64,
+        32,
+        5
+      ],
+      "features.1.conv.bias": [
+        64
+      ],
+      "features.1.bn.weight": [
+        64
+      ],
+      "features.1.bn.bias": [
+        64
+      ],
+      "features.1.bn.running_mean": [
+        64
+      ],
+      "features.1.bn.running_var": [
+        64
+      ],
+      "features.1.bn.num_batches_tracked": [],
+      "features.2.conv.weight": [
+        64,
+        64,
+        3
+      ],
+      "features.2.conv.bias": [
+        64
+      ],
+      "features.2.bn.weight": [
+        64
+      ],
+      "features.2.bn.bias": [
+        64
+      ],
+      "features.2.bn.running_mean": [
+        64
+      ],
+      "features.2.bn.running_var": [
+        64
+      ],
+      "features.2.bn.num_batches_tracked": [],
+      "gru.weight_ih_l0": [
+        192,
+        64
+      ],
+      "gru.weight_hh_l0": [
+        192,
+        64
+      ],
+      "gru.bias_ih_l0": [
+        192
+      ],
+      "gru.bias_hh_l0": [
+        192
+      ],
+      "gru.weight_ih_l0_reverse": [
+        192,
+        64
+      ],
+      "gru.weight_hh_l0_reverse": [
+        192,
+        64
+      ],
+      "gru.bias_ih_l0_reverse": [
+        192
+      ],
+      "gru.bias_hh_l0_reverse": [
+        192
+      ],
+      "head.weight": [
+        10,
+        256
+      ],
+      "head.bias": [
+        10
+      ]
+    }
+  }
+]

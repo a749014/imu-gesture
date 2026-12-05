@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>惯感知意 · ResNet-1D IMU 手势识别</title>
+  <link rel="stylesheet" href="style.css?v=20261124a" />
+<link rel="stylesheet" href="/paddock.css"></head>
+<body>
+  <header class="top">
+    <div class="brand"><i class="stripe"></i><h1>惯感知意</h1><nav><a href="/live.html">实时赛道</a><a href="/">离线分析</a></nav></div><div class="status">
+      <span id="serverDot" class="dot"></span>
+      <span id="serverText">正在检查模型…</span>
+      <span class="divider"></span>
+      <span id="deviceText" class="mono">设备 —</span>
+      <span class="divider"></span>
+      <a class="nav-link" href="/live.html">进入实时赛道 →</a>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="eyebrow">KPY  /  RESNET-1D</div>
+        <h2>赛后数据分析</h2>
+        <p>上传训练时同结构的特征 ZIP 做批量识别；也可以连接 WT9011DCL-BT50，按 2 秒窗口实时识别。</p>
+      </div>
+      <div class="hero-metrics">
+        <div class="hero-metric">
+          <span>测试集准确率</span>
+          <strong id="testAcc">—</strong>
+        </div>
+        <div class="hero-metric">
+          <span>Macro-F1</span>
+          <strong id="testF1">—</strong>
+        </div>
+        <div class="hero-metric">
+          <span>类别数</span>
+          <strong id="classTotal">10</strong>
+        </div>
+      </div>
+    </section>
+
+    <div class="layout">
+      <section class="main-col">
+        <section class="card upload-card">
+          <div class="card-head">
+            <div>
+              <h2>上传特征包</h2>
+              <p class="muted">需要 8 个 seq_*.csv 和 3 个 global_*.csv；可带 MovementId 标签，也可不带。</p>
+            </div>
+            <span class="pill">模型输入：22 × 400 + 382</span>
+          </div>
+
+          <div id="dropzone" class="dropzone">
+            <input id="fileInput" type="file" accept=".zip,application/zip" hidden />
+            <div class="upload-icon">⇧</div>
+            <div class="drop-title">拖拽特征 ZIP 到这里，或 <button id="chooseBtn" class="link-button" type="button">选择文件</button></div>
+            <div id="fileName" class="muted small">尚未选择文件</div>
+            <div class="muted tiny">请上传 features(3).zip 这类特征包，不是原始六轴 IMU CSV。</div>
+          </div>
+
+          <div class="upload-actions">
+            <button id="sampleBtn" class="secondary" type="button">加载内置样例（10 条）</button>
+            <div class="action-spacer"></div>
+            <button id="runBtn" class="primary" type="button" disabled>开始识别</button>
+            <button id="exportBtn" class="secondary" type="button" disabled>导出预测 CSV</button>
+          </div>
+          <div id="progressWrap" class="progress-wrap hidden">
+            <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+            <span id="progressText" class="muted small">正在识别…</span>
+          </div>
+          <div id="errorBox" class="error-box hidden"></div>
+        </section>
+
+        <section id="resultsSection" class="card results-card hidden">
+          <div class="card-head">
+            <div>
+              <h2>识别结果</h2>
+              <p id="resultFile" class="muted small">—</p>
+            </div>
+            <span id="resultCount" class="pill">0 条样本</span>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat">
+              <span>识别样本数</span>
+              <strong id="sampleCount">—</strong>
+            </div>
+            <div class="stat">
+              <span>平均置信度</span>
+              <strong id="avgConfidence">—</strong>
+            </div>
+            <div class="stat" id="labelStat">
+              <span>文件标签对照率</span>
+              <strong id="labelMatch">—</strong>
+            </div>
+            <div class="stat">
+              <span>预测类别数</span>
+              <strong id="predClassCount">—</strong>
+            </div>
+          </div>
+
+          <div class="selected-panel">
+            <div class="selected-main">
+              <span class="eyebrow">SELECTED SAMPLE</span>
+              <div id="selectedClass" class="selected-class">MovementId —</div>
+              <div id="selectedMeta" class="muted small">选择下方某条记录查看 Top-3</div>
+            </div>
+            <div class="selected-top3">
+              <div class="section-label">Top-3 预测</div>
+              <div id="top3Bars" class="prob-list">
+                <div class="muted small">暂无结果</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="table-head">
+            <div>
+              <h3>逐条预测</h3>
+              <span id="tableHint" class="muted tiny">点击一行查看该样本的置信度分布</span>
+            </div>
+            <div class="filters">
+              <select id="classFilter">
+                <option value="all">全部类别</option>
+              </select>
+              <input id="rowSearch" type="search" placeholder="搜索行号…" />
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>样本行</th>
+                  <th>预测 MovementId</th>
+                  <th>置信度</th>
+                  <th id="trueHeader">文件标签</th>
+                  <th id="correctHeader">对照</th>
+                </tr>
+              </thead>
+              <tbody id="resultRows">
+                <tr><td colspan="5" class="empty-cell">上传特征包后显示结果</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pagination">
+            <span id="pageInfo" class="muted small">—</span>
+            <div>
+              <button id="prevPage" class="secondary small-button" type="button" disabled>上一页</button>
+              <button id="nextPage" class="secondary small-button" type="button" disabled>下一页</button>
+            </div>
+          </div>
+          <p id="labelNotice" class="footnote hidden">文件中的 MovementId 仅用于结果对照，不会作为模型输入。对照率不等同于独立测试集准确率。</p>
+        </section>
+      </section>
+
+      <aside class="side-col">
+        <section class="card">
+          <div class="card-head">
+            <h2>当前模型</h2>
+            <span class="pill pill-green">已加载</span>
+          </div>
+          <div class="model-name">ResNet-1D</div>
+          <div class="model-desc">6 个残差块 + 全局特征 MLP 融合</div>
+          <div class="model-specs">
+            <div><span>序列输入</span><b>22 通道 × 400 点</b></div>
+            <div><span>全局特征</span><b>382 维</b></div>
+            <div><span>最佳 Epoch</span><b id="bestEpoch">33</b></div>
+            <div><span>推理设备</span><b id="modelDevice">CPU</b></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>预测类别分布</h2>
+            <span class="muted tiny">当前上传文件</span>
+          </div>
+          <div id="classDistribution" class="distribution-empty">完成一次识别后显示</div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>训练测试集混淆矩阵</h2>
+            <a class="text-link" href="assets/confusion_matrix.png" target="_blank">查看原图</a>
+          </div>
+          <img class="confusion-image" src="assets/confusion_matrix.png" alt="训练测试集混淆矩阵" />
+          <p class="muted tiny">来自本次模型训练时保留的独立测试划分，不是当前上传文件的混淆矩阵。</p>
+        </section>
+
+        <section class="card live-card">
+          <div class="card-head">
+            <h2>蓝牙实时识别</h2>
+            <span class="pill pill-green">已接入</span>
+          </div>
+          <p>浏览器直连 WT9011DCL-BT50（BLE 5.0，服务 FFE5 / 通知 FFE4 / 指令 FFE9），用设备姿态角去重力，再按 2 秒窗口、200 Hz 采样提取与训练一致的 22 通道 + 382 维特征。</p>
+          <div class="model-specs live-specs">
+            <div><span>窗口</span><b>2.0 s / 400 点</b></div>
+            <div><span>平移步长</span><b>0.5 s（可配置）</b></div>
+            <div><span>去重力</span><b>姿态角优先</b></div>
+          </div>
+          <a class="live-cta" href="/live.html">打开实时识别 →</a>
+          <p class="muted tiny">实时页也提供“模拟数据”模式，没有传感器也能验证完整链路。</p>
+        </section>
+      </aside>
+    </div>
+
+    <footer class="footer">
+      <span>惯感知意 · ResNet-1D IMU Gesture Demo</span>
+      <span>MovementId 1–10 · 方向标签以修正版数据为准</span>
+    </footer>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script src="app.js?v=20261124a"></script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+{
+  "default": "current",
+  "models": {
+    "current": {
+      "name": "CNN–GRU · 20261120",
+      "adapter": "checkpoint",
+      "path": "run"
+    },
+    "features4": {
+      "name": "CNN–GRU · features(4) 候选",
+      "path": "training_features4/gru.pt",
+      "adapter": "retrained_adapter:Adapter"
+    },
+    "pool_best": {
+      "adapter": "pool_adapter:Adapter",
+      "name": "池化优选 · 端点与均值",
+      "path": "training_features4/pool_best.pt"
+    },
+    "features4_cnn": {
+      "path": "training_features4/cnn.pt",
+      "name": "小型 CNN · 五段均值池化",
+      "adapter": "retrained_adapter:Adapter"
+    },
+    "dxz_seq": {
+      "name": "组员 DXZ · MoE 序列模型",
+      "adapter": "member_adapter:Adapter",
+      "path": "member_ver2/dxz/moe_seqonly_best.pth"
+    },
+    "multiscale": {
+      "adapter": "multiscale:Adapter",
+      "path": "multiscale_run/best.pt",
+      "name": "多尺度 CNN–BiGRU · 六通道"
+    }
+  }
+}

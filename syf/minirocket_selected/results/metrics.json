@@ -1,0 +1,229 @@
+{
+  "n_samples": 2373,
+  "n_dev": 1858,
+  "n_test": 515,
+  "n_proxy_groups": 91,
+  "n_candidate_channels": 20,
+  "selected": {
+    "channels": [
+      "lin_acc_x",
+      "lin_acc_z",
+      "lin_acc_mag",
+      "angle_rel_z"
+    ],
+    "num_features": 9996,
+    "alpha": 1000.0,
+    "cv5_accuracy": 0.9062980825363305,
+    "cv5_std": 0.04333920316567517,
+    "cv5_macro_f1": 0.899452192586977,
+    "normalization": "rms",
+    "aligned_points": 128,
+    "seed": 42,
+    "selection_rule": "smallest channel count within 0.01 of best 5-fold macro F1",
+    "single_minirocket_transform": true
+  },
+  "test_accuracy": 0.8543689320388349,
+  "test_correct": 440,
+  "test_macro_f1": 0.8453571370313258,
+  "development_train_accuracy": 1.0,
+  "classification_report": {
+    "1": {
+      "precision": 0.5,
+      "recall": 0.9,
+      "f1-score": 0.6428571428571429,
+      "support": 40.0
+    },
+    "2": {
+      "precision": 0.8947368421052632,
+      "recall": 0.37777777777777777,
+      "f1-score": 0.53125,
+      "support": 45.0
+    },
+    "3": {
+      "precision": 0.8105263157894737,
+      "recall": 0.9625,
+      "f1-score": 0.88,
+      "support": 80.0
+    },
+    "4": {
+      "precision": 0.9433962264150944,
+      "recall": 0.6944444444444444,
+      "f1-score": 0.8,
+      "support": 72.0
+    },
+    "5": {
+      "precision": 0.9761904761904762,
+      "recall": 0.9534883720930233,
+      "f1-score": 0.9647058823529412,
+      "support": 43.0
+    },
+    "6": {
+      "precision": 0.9210526315789473,
+      "recall": 0.875,
+      "f1-score": 0.8974358974358975,
+      "support": 40.0
+    },
+    "7": {
+      "precision": 0.9565217391304348,
+      "recall": 0.9777777777777777,
+      "f1-score": 0.967032967032967,
+      "support": 45.0
+    },
+    "8": {
+      "precision": 0.851063829787234,
+      "recall": 1.0,
+      "f1-score": 0.9195402298850575,
+      "support": 40.0
+    },
+    "9": {
+      "precision": 0.96875,
+      "recall": 0.8157894736842105,
+      "f1-score": 0.8857142857142857,
+      "support": 38.0
+    },
+    "10": {
+      "precision": 0.971830985915493,
+      "recall": 0.9583333333333334,
+      "f1-score": 0.965034965034965,
+      "support": 72.0
+    },
+    "accuracy": 0.8543689320388349,
+    "macro avg": {
+      "precision": 0.8794069046912416,
+      "recall": 0.8515111179110567,
+      "f1-score": 0.8453571370313258,
+      "support": 515.0
+    },
+    "weighted avg": {
+      "precision": 0.884890193470688,
+      "recall": 0.8543689320388349,
+      "f1-score": 0.8513360730183384,
+      "support": 515.0
+    }
+  },
+  "confusion_matrix": [
+    [
+      36,
+      1,
+      0,
+      0,
+      1,
+      0,
+      2,
+      0,
+      0,
+      0
+    ],
+    [
+      26,
+      17,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2
+    ],
+    [
+      0,
+      0,
+      77,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      2,
+      0,
+      12,
+      50,
+      0,
+      0,
+      0,
+      7,
+      1,
+      0
+    ],
+    [
+      2,
+      0,
+      0,
+      0,
+      41,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      5,
+      0,
+      0,
+      0,
+      0,
+      35,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      44,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      40,
+      0,
+      0
+    ],
+    [
+      0,
+      1,
+      6,
+      0,
+      0,
+      0,
+      0,
+      0,
+      31,
+      0
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      2,
+      0,
+      0,
+      0,
+      69
+    ]
+  ],
+  "single_window_preprocess_transform_predict_median_ms": 0.8020015000340663,
+  "single_window_preprocess_transform_predict_p95_ms": 0.8549648500206786,
+  "holdout_note": "Same 515-row comparison set as previous round. Not newly acquired unseen data. Current channel/alpha selection used development CV only."
+}

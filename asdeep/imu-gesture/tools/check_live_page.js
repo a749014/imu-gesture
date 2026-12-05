@@ -1,0 +1,13 @@
+const fs = require('fs');
+const js = fs.readFileSync('web/live.js', 'utf8');
+const html = fs.readFileSync('web/live.html', 'utf8');
+const used = [...new Set([...js.matchAll(/\$\('([A-Za-z0-9_]+)'\)/g)].map((m) => m[1]))];
+const have = new Set([...html.matchAll(/id="([A-Za-z0-9_]+)"/g)].map((m) => m[1]));
+const missing = used.filter((u) => !have.has(u));
+const unused = [...have].filter((h) => !used.includes(h));
+console.log('used ids:', used.length);
+console.log('missing in html:', missing.length ? missing.join(', ') : 'none');
+console.log('unused in html:', unused.length ? unused.join(', ') : 'none');
+console.log('html bytes:', Buffer.byteLength(html));
+console.log('mojibake?', /[\uFFFD\uE000-\uF8FF]/.test(html));
+console.log('title:', (html.match(/<title>(.*?)<\/title>/) || [])[1]);

@@ -1,0 +1,9 @@
+# 运行 Demo 的依赖（与 kpy-racing/demo_kpy/requirements.txt 保持一致）
+# 用法（在仓库根目录）：python -m pip install -r requirements.txt
+numpy>=1.24,<3
+pandas>=2.0,<4
+torch>=2.0,<3
+scipy>=1.10,<2
+PyWavelets>=1.4,<2
+# 服务端蓝牙兜底（BWT901BLE5.0_python_sdk）
+bleak>=0.22,<1

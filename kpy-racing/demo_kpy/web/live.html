@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>蓝牙实时识别 · 惯感知意</title>
+  <link rel="stylesheet" href="style.css?v=20261124a" />
+  <link rel="stylesheet" href="live.css?v=20261124a" />
+<link rel="stylesheet" href="/paddock.css"></head>
+<body>
+  <header class="top">
+    <div class="brand"><i class="stripe"></i><h1>惯感知意</h1><nav><a href="/live.html">实时赛道</a><a href="/">离线分析</a></nav></div><div class="status">
+      <span id="bleDot" class="dot"></span>
+      <span id="bleText">蓝牙未连接</span>
+      <span class="divider"></span>
+      <span id="srvText" class="mono">模型服务 —</span>
+      <span class="divider"></span>
+      <label>识别模型 <select id="raceModel"><option value="kpy">KPY · ResNet-1D</option></select></label><button id="connectBtn" class="primary" type="button">连接设备</button>
+    </div>
+  </header>
+
+  <main class="page live-page">
+    
+
+    <div id="errorBox" class="error-box hidden"></div><div class="live-layout">
+      <section class="live-main">
+        
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>夜间试车场</h2>
+              <p id="resultHint" class="muted small">连接设备后，填满 2 秒窗口开始识别。</p>
+            </div>
+            <span id="winBadge" class="pill">等待窗口</span>
+          </div>
+
+          <div class="cockpit"><section class="race"><header><h3>起跑区</h3><strong id="raceStatus" aria-live="polite">赛车待机</strong></header>
+<canvas id="track" width="850" height="330" aria-label="俯视赛车与轮胎轨迹"></canvas>
+<details open><summary>虚拟试驾 · 手势对照</summary><div id="driveButtons"></div></details></section><div class="live-result">
+            <div class="live-current">
+              <span class="eyebrow">实时识别</span>
+              <div id="curClass" class="live-class idle">—</div>
+              <div id="curMeta" class="muted small">等待数据…</div>
+            </div>
+            <div class="live-top3">
+              <div class="section-label">Top-3 预测</div>
+              <div id="top3" class="prob-list">
+                <div class="muted small">暂无结果</div>
+              </div>
+            </div>
+          </div>
+
+          </div><div class="stats-grid">
+            <div class="stat"><span>实测采样率</span><strong id="fsStat">—</strong></div>
+            <div class="stat"><span>窗口步长</span><strong id="stepStat">0.5 s</strong></div>
+            <div class="stat"><span>单窗推理</span><strong id="latStat">—</strong></div>
+            <div class="stat"><span>已识别窗口</span><strong id="winStat">0</strong></div>
+          </div>
+
+          <details><summary>窗口记录</summary><div class="log-head">
+            <h3>窗口记录</h3>
+            <button id="clearLog" class="link-button" type="button">清空记录</button>
+          </div>
+          <div id="logList" class="live-log">
+            <div class="log-empty">每个 2 秒窗口都会生成一条记录。</div>
+          </div></details>
+        </section>
+
+        <section class="card wave-card">
+          <div class="card-head">
+            <div>
+              <h2>赛道遥测</h2>
+              <p class="muted small">实线 = 线性加速度（g）· 虚线 = 角速度（°/s）</p>
+            </div>
+            <span class="pill">最近 2 秒</span>
+          </div>
+          <div class="waves"><div><b>线性加速度 · g</b>　<span class="axes">X　<i>Y</i>　<em>Z</em></span><canvas id="wave"></canvas></div><div><b>角速度 · °/s</b>　<span class="axes">X　<i>Y</i>　<em>Z</em></span><canvas id="gyroWave"></canvas></div></div>
+          <p id="waveMeta" class="muted tiny">等待数据…</p>
+        </section>
+      </section>
+
+      <aside class="live-side"><details class="card"><summary>设备配置</summary><p>窗口步长 <b id="heroStep">0.5 s</b></p>
+          <div class="card-head">
+            <div>
+              <h2>连接与采样</h2>
+              <p class="muted">官方 BLE 5.0 服务 FFE5；通知特征 FFE4，指令特征 FFE9（同时兼容 9a34fb 基址）。</p>
+            </div>
+            <span id="bleBadge" class="pill pill-live off">未连接</span>
+          </div>
+
+          <div id="serverBleBox" class="config-grid" hidden>
+            <label>服务端蓝牙 · 设备 MAC（可选）
+              <input id="bleAddress" type="text" placeholder="例如 DF:E9:1F:2C:BD:59" autocomplete="off" />
+            </label>
+            <label>设备名称关键字
+              <input id="bleKeyword" type="text" value="WT" autocomplete="off" />
+            </label>
+          </div>
+          <p id="bleModeNote" class="config-note" hidden>
+            当前浏览器不支持 Web Bluetooth，已自动切换到服务端蓝牙组件 <b>BWT901BLE5.0_python_sdk</b>（Python + bleak）。
+            服务端直接解析 0x55 0x61 数据帧并送入同一套特征与模型链路；按默认 ±16 g / ±2000 °/s 量程解析。
+          </p>
+
+          <div class="live-controls">
+            
+            <button id="rateBtn" class="secondary" type="button" disabled>设为 200 Hz</button>
+            <button id="saveBtn" class="secondary" type="button" disabled>保存设置</button>
+            <button id="simBtn" class="secondary" type="button">模拟数据</button>
+            <button id="pauseBtn" class="secondary" type="button" disabled>暂停</button>
+            <button id="stopBtn" class="secondary danger" type="button" disabled>断开</button>
+          </div>
+
+          <div class="config-grid">
+            <label>窗口平移步长（秒）
+              <input id="stepInput" type="number" min="0.1" max="1.5" step="0.1" value="0.5" />
+            </label>
+            <label>置信度阈值
+              <input id="confInput" type="number" min="0.1" max="0.99" step="0.05" value="0.55" />
+            </label>
+            <label>传感器输出速率
+              <select id="outRate">
+                <option value="10" selected>200 Hz</option>
+                <option value="9">100 Hz</option>
+              </select>
+            </label>
+            <label>加速度量程
+              <select id="accRange">
+                <option value="16" selected>±16 g</option>
+                <option value="8">±8 g</option>
+                <option value="4">±4 g</option>
+                <option value="2">±2 g</option>
+              </select>
+            </label>
+            <label>角速度量程
+              <select id="gyroRange">
+                <option value="2000" selected>±2000 °/s</option>
+                <option value="1000">±1000 °/s</option>
+                <option value="500">±500 °/s</option>
+                <option value="250">±250 °/s</option>
+              </select>
+            </label>
+            <label>去重力方式
+              <select id="gravMode">
+                <option value="auto" selected>自动（优先姿态角）</option>
+                <option value="angle">姿态角（AngleX/Y/Z）</option>
+                <option value="lowpass">低通估计（无角度帧）</option>
+              </select>
+            </label>
+          </div>
+          <p class="config-note">
+            模型输入固定为 <b>400 点</b>；服务端会把蓝牙批次重采样到 <b>200 Hz</b>，再按设定的步长生成窗口。
+            量程必须与传感器实际设置一致（WT9011DCL-BT50 默认 ±16 g / ±2000 °/s）。
+          </p>
+         
+        </details>
+        <section class="card">
+          <div class="card-head">
+            <h2>连接状态</h2>
+            <span class="pill">诊断</span>
+          </div>
+          <dl class="live-kv">
+            <dt>设备</dt><dd id="devName">—</dd>
+            <dt>通知 / 写入</dt><dd id="charInfo">—</dd>
+            <dt>已收帧 / 样本</dt><dd id="frameInfo">0 / 0</dd>
+            <dt>实测速率</dt><dd id="rateInfo">—</dd>
+            <dt>缓冲时长</dt><dd id="bufInfo">—</dd>
+            <dt>下一个窗口</dt><dd id="nextInfo">—</dd>
+            <dt>去重力方式</dt><dd id="gravInfo">—</dd>
+            <dt>窗口活动段</dt><dd id="activeInfo">—</dd>
+            <dt>窗口加速度峰值</dt><dd id="accInfo">—</dd>
+            <dt>窗口角速度峰值</dt><dd id="gyroInfo">—</dd>
+          </dl>
+          <div id="diag" class="live-diag">尚未连接设备。</div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>使用说明</h2>
+            <span class="muted tiny">官方协议</span>
+          </div>
+          <ol class="live-help">
+            <li>给传感器上电，确认它没有被手机 App、维特上位机或另一个浏览器标签占用。</li>
+            <li>用 Chrome 或 Edge 打开本页（地址必须是 <b>127.0.0.1</b> 或 <b>localhost</b>）。浏览器不支持 Web Bluetooth 时会自动改用服务端蓝牙组件。</li>
+            <li>点击“连接”，在弹窗中选择 <b>WT9011DCL-BT50</b>（服务端模式则自动扫描名称含 <b>WT</b> 的设备）。</li>
+            <li>连接后程序会自动发送 200 Hz 指令；可再点“保存设置”，必要时给传感器断电重启。</li>
+            <li>保持设备静止约 1 秒后做手势；每 0.5 秒输出一个窗口结果。</li>
+          </ol>
+          <p class="muted tiny">
+            姿态角来自设备内部融合的 Roll / Pitch / Yaw；若只收到加速度和角速度帧，服务端会退回低通重力估计，并在诊断面板标记。
+          </p>
+        </section>
+
+        <details class="card"><summary>模型信息 · KPY</summary>
+          <div class="card-head">
+            <h2>模型信息</h2>
+            <span id="modelBadge" class="pill">读取中…</span>
+          </div>
+          <div class="model-name">ResNet-1D</div>
+          <div class="model-desc">22 通道 × 400 点 + 382 维全局特征</div>
+          <div class="model-specs">
+            <div><span>测试集准确率</span><b id="testAcc">—</b></div>
+            <div><span>Macro-F1</span><b id="testF1">—</b></div>
+            <div><span>类别</span><b id="classTotal">10</b></div>
+            <div><span>推理设备</span><b id="modelDevice">—</b></div>
+          </div>
+        </details>
+      </aside>
+    </div>
+
+    <footer class="footer">
+      <span>惯感知意 · WT9011DCL-BT50 实时识别</span>
+      <span>窗口 2 s · 采样 200 Hz · 步长可配置</span>
+    </footer>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script src="race.js"></script><script src="live.js?v=20261205a"></script>
+</body>
+</html>
+

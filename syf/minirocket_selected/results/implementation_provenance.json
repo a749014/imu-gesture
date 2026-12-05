@@ -1,0 +1,17 @@
+{
+  "implementation": "Unmodified original author multivariate MiniRocket implementation",
+  "source_url": "https://github.com/angus924/minirocket/blob/main/code/minirocket_multivariate.py",
+  "raw_source_url": "https://raw.githubusercontent.com/angus924/minirocket/main/code/minirocket_multivariate.py",
+  "sha256": "e48c16b9b9b122d3794638d4e01303396c2db76f44b561b6cd6b21331035d940",
+  "license": "GPL-3.0, included as code/MINIROCKET_LICENSE",
+  "packages": {
+    "numpy": "2.3.5",
+    "numba": "0.68.1",
+    "llvmlite": "0.50.0",
+    "scikit-learn": "1.8.0",
+    "pandas": "2.2.3",
+    "scipy": "1.17.0",
+    "joblib": "1.5.3",
+    "threadpoolctl": "3.6.0"
+  }
+}

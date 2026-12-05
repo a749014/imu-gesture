@@ -1,0 +1,157 @@
+{
+  "sample_rate": 200,
+  "window_size": 256,
+  "stride": 40,
+  "accel_unit": "m_s2",
+  "gyro_unit": "deg",
+  "gravity_compensation": true,
+  "columns": {},
+  "inference": {
+    "confidence": 0.5,
+    "stable_windows": 2,
+    "cooldown_s": 0.8,
+    "ema_alpha": 0.4
+  },
+  "gestures": [
+    {
+      "id": 0,
+      "name": "swipe_up",
+      "label": "向上滑",
+      "desc": "按下后匀速向上 4–6 cm，约 1 s",
+      "aliases": [
+        "上滑",
+        "swipeup",
+        "up"
+      ],
+      "action": {
+        "type": "key",
+        "key": "page_up"
+      }
+    },
+    {
+      "id": 1,
+      "name": "swipe_down",
+      "label": "向下滑",
+      "desc": "按下后匀速向下 4–6 cm，约 1 s",
+      "aliases": [
+        "下滑",
+        "swipedown",
+        "down"
+      ],
+      "action": {
+        "type": "key",
+        "key": "page_down"
+      }
+    },
+    {
+      "id": 2,
+      "name": "circle_cw",
+      "label": "顺时针画圈",
+      "desc": "直径 4–6 cm 的完整圆，1.2–1.5 s",
+      "aliases": [
+        "顺时针",
+        "顺时针画圆",
+        "circlecw"
+      ],
+      "action": {
+        "type": "media",
+        "key": "volume_up"
+      }
+    },
+    {
+      "id": 3,
+      "name": "circle_ccw",
+      "label": "逆时针画圈",
+      "desc": "同上，方向相反",
+      "aliases": [
+        "逆时针",
+        "逆时针画圆",
+        "circleccw"
+      ],
+      "action": {
+        "type": "media",
+        "key": "volume_down"
+      }
+    },
+    {
+      "id": 4,
+      "name": "double_tap",
+      "label": "双击",
+      "desc": "定点敲击两次，间隔 150–400 ms，整套 < 600 ms",
+      "aliases": [
+        "双击",
+        "doubletap",
+        "double"
+      ],
+      "action": {
+        "type": "media",
+        "key": "mute"
+      }
+    },
+    {
+      "id": 5,
+      "name": "single_tap",
+      "label": "单击",
+      "desc": "定点 80–200 ms，按下即抬",
+      "aliases": [
+        "单击",
+        "singletap",
+        "tap",
+        "click"
+      ],
+      "action": {
+        "type": "media",
+        "key": "play_pause"
+      }
+    },
+    {
+      "id": 6,
+      "name": "swipe_left",
+      "label": "向左滑",
+      "desc": "按下后水平向左 4–6 cm，约 1 s",
+      "aliases": [
+        "左滑",
+        "swipeleft",
+        "left"
+      ],
+      "action": {
+        "type": "media",
+        "key": "prev_track"
+      }
+    },
+    {
+      "id": 7,
+      "name": "swipe_right",
+      "label": "向右滑",
+      "desc": "按下后水平向右 4–6 cm，约 1 s",
+      "aliases": [
+        "右滑",
+        "swiperight",
+        "right"
+      ],
+      "action": {
+        "type": "media",
+        "key": "next_track"
+      }
+    },
+    {
+      "id": 8,
+      "name": "swipe_back_forth",
+      "label": "连续左右滑",
+      "desc": "不抬手，左右来回两次，总 2.5–3.5 s",
+      "aliases": [
+        "来回滑",
+        "连续左右",
+        "backforth",
+        "shake"
+      ],
+      "action": {
+        "type": "hotkey",
+        "keys": [
+          "alt",
+          "tab"
+        ]
+      }
+    }
+  ]
+}

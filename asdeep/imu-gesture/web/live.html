@@ -1,0 +1,298 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>实时手势 · 蓝牙 IMU</title>
+<style>
+  :root{
+    --bg:#0b1020; --panel:#121a2e; --panel2:#0f1626; --line:#1e2941;
+    --text:#e6ecff; --muted:#8290b3; --accent:#5b8cff; --ok:#37d399; --warn:#ffb547; --bad:#ff7a9c;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:radial-gradient(1200px 600px at 20% -10%, #16204a 0%, var(--bg) 60%) no-repeat, var(--bg);
+    color:var(--text); font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif; min-height:100vh;
+  }
+  .mono{font-family:Consolas,"Courier New",monospace}
+  .muted{color:var(--muted)}
+  .small{font-size:12px}
+
+  header{display:flex;align-items:center;gap:16px;padding:16px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .brand h1{font-size:17px;margin:0}
+  .brand p{margin:2px 0 0;font-size:12px;color:var(--muted)}
+  .badge{margin-left:4px;padding:4px 10px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-size:12px;color:var(--muted)}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--bad);box-shadow:0 0 0 3px rgba(255,122,156,.15);transition:.2s}
+  .dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(55,211,153,.18)}
+  .spacer{flex:1}
+  .toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .tool-group{display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);border-radius:9px;background:var(--panel2);font-size:12px;color:var(--muted)}
+  select,button{font-family:inherit;font-size:12.5px;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:7px 11px;cursor:pointer}
+  select:hover,button:hover{border-color:#2f3f63}
+  button.primary{background:linear-gradient(180deg,#3f6bff,#2f52d6);border-color:#3f6bff;font-weight:600}
+  button:disabled{opacity:.45;cursor:not-allowed}
+
+  main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr);gap:16px;padding:16px 24px 40px}
+  @media (max-width:980px){ main{grid-template-columns:1fr} }
+  .col{display:flex;flex-direction:column;gap:16px;min-width:0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  .card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}
+  .card-head h2{font-size:13.5px;margin:0;font-weight:600}
+  .card-head .hint{font-size:12px;color:var(--muted)}
+
+  .plot-wrap{position:relative;padding:10px 12px 4px}
+  #wave{width:100%;height:230px;display:block;border-radius:10px;background:linear-gradient(180deg,#0d1424,#0a1120)}
+  .wave-meta{padding:4px 14px 12px;font-size:12px;color:var(--muted)}
+
+  .banner{display:flex;align-items:center;gap:14px;margin:0 12px 12px;padding:14px 16px;border-radius:12px;background:linear-gradient(90deg,rgba(91,140,255,.16),rgba(91,140,255,.04));border:1px solid rgba(91,140,255,.35)}
+  .banner.idle{background:linear-gradient(90deg,rgba(130,144,179,.12),rgba(130,144,179,.03));border-color:#26324c}
+  .banner-label{font-size:26px;font-weight:700;letter-spacing:1px}
+  .banner-sub{font-size:12px;color:var(--muted);margin-top:3px}
+
+  #topList{padding:0 16px 16px;display:flex;flex-direction:column;gap:9px}
+  .prob .name{display:flex;justify-content:space-between;font-size:12.5px;color:#c8d3ee;margin-bottom:5px}
+  .prob .bar{height:7px;border-radius:6px;background:#101a2e;border:1px solid var(--line);overflow:hidden}
+  .prob .bar .fill{height:100%;background:linear-gradient(90deg,#3f6bff,#7aa2ff);border-radius:6px;transition:width .25s}
+  .prob:first-child .bar .fill{background:linear-gradient(90deg,#37d399,#5be0b0)}
+
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:13px;padding:0 16px 14px;margin:0}
+  .kv dt{color:var(--muted)}
+  .kv dd{margin:0;text-align:right;font-family:Consolas,monospace;color:#dfe7ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  #diag{padding:0 16px 16px;font-family:Consolas,monospace;font-size:12px;line-height:1.6;color:#9fb0d6;max-height:190px;overflow:auto}
+  #diag .diag-note{color:var(--warn);margin:0 0 6px}
+
+  #logs{padding:8px 16px 14px;max-height:230px;overflow:auto;font-size:12.5px}
+  #logs>div{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px dashed #1b2440}
+  #logs>div:last-child{border-bottom:none}
+  #logs .t{color:var(--muted);font-family:Consolas,monospace}
+  #logs .meta{color:#5f6c8c}
+
+  #err{padding:0 16px 14px;font-size:12.5px;color:var(--bad);white-space:pre-wrap;min-height:18px}
+
+  /* ---------------------- 手势演示舞台 ---------------------- */
+  .stage-card{grid-column:1 / -1}
+  .stage{position:relative;display:grid;grid-template-columns:250px minmax(0,1fr);gap:20px;padding:16px 22px 20px;overflow:hidden}
+  @media (max-width:820px){ .stage{grid-template-columns:1fr} }
+  .chara-wrap{position:relative;display:flex;align-items:center;justify-content:center;min-height:250px}
+  #chara{width:220px;height:240px;display:block;transform-origin:50% 82%;
+         transition:transform .5s cubic-bezier(.2,.9,.3,1.25), filter .3s}
+  #chara.jump{transform:translateY(-52px) rotate(-3deg)}
+  #chara.crouch{transform:translateY(18px) scale(.92,.86)}
+  #chara.spin-cw{transform:rotate(360deg) scale(1.04)}
+  #chara.spin-ccw{transform:rotate(-360deg) scale(1.04)}
+  #chara.lean-l{transform:rotate(-14deg) translateX(-16px)}
+  #chara.lean-r{transform:rotate(14deg) translateX(16px)}
+  #chara.pop{transform:scale(1.12)}
+  #chara.shake{animation:shake .55s ease-in-out}
+  #chara.patting{animation:bob .42s ease-in-out 3}
+  @keyframes shake{0%,100%{transform:rotate(0)}20%{transform:rotate(-6deg) scale(1.05)}50%{transform:rotate(6deg) scale(1.08)}80%{transform:rotate(-4deg)}}
+  @keyframes bob{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-8px) scale(1.03)}}
+
+  #hand{opacity:0;transform:translate(96px,-58px) rotate(-25deg);transition:opacity .2s}
+  .stage.pat #hand{opacity:1;animation:patmove .5s ease-in-out 3}
+  @keyframes patmove{
+    0%{transform:translate(96px,-72px) rotate(-30deg)}
+    45%{transform:translate(96px,-30px) rotate(0deg)}
+    100%{transform:translate(96px,-72px) rotate(-30deg)}
+  }
+  #blush{opacity:0;transition:opacity .3s}
+  .stage.pat #blush,.stage.blush #blush{opacity:1}
+  #happyEyes{opacity:0;transition:opacity .2s}
+  .stage.pat #happyEyes{opacity:1}
+  .stage.pat #eyeL,.stage.pat #eyeR{opacity:0}
+
+  .stage-info{display:flex;flex-direction:column;gap:12px;min-width:0}
+  .stage-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+  .stage-title{font-size:15px;font-weight:700;letter-spacing:.5px}
+  .stage-now{font-size:13px;color:var(--accent);font-family:Consolas,monospace}
+  .legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:6px 14px;font-size:12px;color:#9fb0d6;margin:0;padding:0;list-style:none}
+  .legend b{color:#dfe7ff;font-weight:600}
+  .vgrid{display:flex;flex-wrap:wrap;gap:7px}
+  .vbtn{font-size:12px;padding:6px 10px;border-radius:9px;border:1px solid #26324c;background:#0f1626;color:#c8d3ee;cursor:pointer}
+  .vbtn:hover{border-color:#3f6bff;color:#fff}
+  .vbtn.egg{border-color:rgba(255,122,156,.55);color:#ffc0d0}
+  .vbtn.on{background:linear-gradient(180deg,#3f6bff,#2f52d6);border-color:#3f6bff;color:#fff}
+
+  .fx{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+  .fx span{position:absolute;font-size:22px;animation:floatUp 1.5s ease-out forwards;will-change:transform,opacity}
+  @keyframes floatUp{
+    0%{opacity:0;transform:translate(var(--x),0) scale(.6)}
+    15%{opacity:1}
+    100%{opacity:0;transform:translate(calc(var(--x) + var(--dx)),-150px) scale(1.25)}
+  }
+  #egg{position:absolute;left:50%;top:16px;transform:translate(-50%,-16px) scale(.9);opacity:0;
+       padding:10px 22px;border-radius:999px;font-size:17px;font-weight:800;letter-spacing:1px;color:#fff;
+       background:linear-gradient(90deg,#ff7a9c,#ffb547);box-shadow:0 10px 32px rgba(255,122,156,.4);transition:.3s}
+  #egg.show{opacity:1;transform:translate(-50%,0) scale(1)}
+
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span>
+  <div class="brand">
+    <h1>实时手势 · 蓝牙 IMU</h1>
+    <p>WT9011DCL-BT5 / WT901BLE67 · 2 秒滑动窗口 · 边收边算</p>
+  </div>
+  <span class="badge" id="modelBadge">读取模型信息…</span>
+  <span class="spacer"></span>
+  <div class="toolbar">
+    <div class="tool-group">量程
+      <select id="accRange" title="加速度量程">
+        <option value="16" selected>±16 g</option>
+        <option value="8">±8 g</option>
+        <option value="4">±4 g</option>
+        <option value="2">±2 g</option>
+      </select>
+      <select id="gyroRange" title="角速度量程">
+        <option value="2000" selected>±2000 °/s</option>
+        <option value="1000">±1000 °/s</option>
+        <option value="500">±500 °/s</option>
+        <option value="250">±250 °/s</option>
+      </select>
+    </div>
+    <div class="tool-group" title="越大越灵敏：同一个动作更容易触发，误触发也会变多">
+      灵敏度
+      <input id="sens" type="range" min="0.6" max="2.0" step="0.1" value="1.2" style="width:96px;vertical-align:middle">
+      <span id="sensVal" style="min-width:2.2em;display:inline-block">1.2</span>
+    </div>
+    <button id="btnConnect" class="primary">连接设备</button>
+    <button id="btnRate" disabled title="发送 FF AA 03 0A 00">设为 200Hz</button>
+    <button id="btnSim">模拟数据</button>
+    <button id="btnStop" disabled>停止</button>
+  </div>
+</header>
+
+<main>
+  <section class="card stage-card">
+    <div class="card-head">
+      <h2>手势演示舞台</h2>
+      <span class="hint">手势只驱动这个舞台，不会动你电脑上的任何设置</span>
+    </div>
+    <div class="stage" id="stage">
+      <div class="chara-wrap">
+        <svg id="chara" viewBox="0 0 220 240" xmlns="http://www.w3.org/2000/svg" aria-label="赛马娘">
+          <!-- 耳朵 -->
+          <path d="M78 88 L60 30 L100 66 Z" fill="#e88bb0" stroke="#d2739b" stroke-width="2"/>
+          <path d="M74 80 L66 46 L92 70 Z" fill="#ffc3d8"/>
+          <path d="M142 88 L160 30 L120 66 Z" fill="#e88bb0" stroke="#d2739b" stroke-width="2"/>
+          <path d="M146 80 L154 46 L128 70 Z" fill="#ffc3d8"/>
+          <!-- 头发（后层） -->
+          <ellipse cx="110" cy="124" rx="70" ry="64" fill="#f0a7c0"/>
+          <!-- 脸 -->
+          <ellipse cx="110" cy="132" rx="55" ry="52" fill="#ffe3d0"/>
+          <!-- 刘海 -->
+          <path d="M55 118 Q66 72 110 68 Q154 72 165 118 Q150 92 110 90 Q70 92 55 118 Z" fill="#f0a7c0"/>
+          <path d="M96 74 Q110 62 124 74" stroke="#e88bb0" stroke-width="4" fill="none" stroke-linecap="round"/>
+          <!-- 呆毛 -->
+          <path d="M110 68 Q104 42 122 34 Q112 48 118 66" fill="#f0a7c0" stroke="#e88bb0" stroke-width="2"/>
+          <!-- 眼睛 -->
+          <ellipse id="eyeL" cx="88" cy="136" rx="8" ry="11" fill="#4a2f3d"/>
+          <ellipse id="eyeR" cx="132" cy="136" rx="8" ry="11" fill="#4a2f3d"/>
+          <circle cx="90.5" cy="132" r="2.6" fill="#fff"/>
+          <circle cx="134.5" cy="132" r="2.6" fill="#fff"/>
+          <g id="happyEyes" fill="none" stroke="#4a2f3d" stroke-width="4" stroke-linecap="round">
+            <path d="M80 138 q8 -12 16 0"/>
+            <path d="M124 138 q8 -12 16 0"/>
+          </g>
+          <!-- 腮红 -->
+          <g id="blush">
+            <ellipse cx="74" cy="156" rx="11" ry="6" fill="#ff9db4" opacity=".85"/>
+            <ellipse cx="146" cy="156" rx="11" ry="6" fill="#ff9db4" opacity=".85"/>
+          </g>
+          <!-- 嘴 -->
+          <path d="M104 156 q6 8 12 0" stroke="#c9708f" stroke-width="3" fill="none" stroke-linecap="round"/>
+          <!-- 身体 -->
+          <path d="M76 200 Q110 178 144 200 L156 240 L64 240 Z" fill="#5b8cff"/>
+          <path d="M96 196 L110 214 L124 196" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round"/>
+          <!-- 摸头的手 -->
+          <text id="hand" x="70" y="80" font-size="46">✋</text>
+        </svg>
+      </div>
+
+      <div class="stage-info">
+        <div class="stage-head">
+          <span class="stage-title">赛马娘 · 小栗</span>
+          <span class="stage-now" id="stageNow">待机中 —— 做一个手势试试</span>
+        </div>
+        <ul class="legend">
+          <li><b>向上滑</b> 舞台上升（跳）</li>
+          <li><b>向下滑</b> 舞台下降（蹲）</li>
+          <li><b>顺时针画圈</b> 向右旋转</li>
+          <li><b>逆时针画圈</b> 向左旋转</li>
+          <li><b>双击</b> 撒花庆祝</li>
+          <li><b>单击</b> 打招呼</li>
+          <li><b>向左滑</b> 画面左移</li>
+          <li><b>向右滑</b> 画面右移</li>
+          <li><b>连续左右滑</b> 🥚 彩蛋：摸摸头</li>
+        </ul>
+        <div>
+          <div class="hint" style="font-size:12px;color:var(--muted);margin-bottom:6px">虚拟手势（没设备也能演示）</div>
+          <div class="vgrid" id="vbtns">
+            <button class="vbtn" data-g="swipe_up">↑ 向上滑</button>
+            <button class="vbtn" data-g="swipe_down">↓ 向下滑</button>
+            <button class="vbtn" data-g="circle_cw">↻ 顺时针</button>
+            <button class="vbtn" data-g="circle_ccw">↺ 逆时针</button>
+            <button class="vbtn" data-g="double_tap">👏 双击</button>
+            <button class="vbtn" data-g="single_tap">👋 单击</button>
+            <button class="vbtn" data-g="swipe_left">← 向左滑</button>
+            <button class="vbtn" data-g="swipe_right">→ 向右滑</button>
+            <button class="vbtn egg" data-g="swipe_back_forth">🥚 连续左右滑</button>
+            <button class="vbtn" id="btnAuto">▶ 自动演示</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="fx" id="fx"></div>
+      <div id="egg">摸摸赛马娘的头～</div>
+    </div>
+  </section>
+
+  <div class="col">
+    <section class="card">
+      <div class="card-head">
+        <h2>传感器波形（最近 2 秒）</h2>
+        <span class="hint">刷新频率 = 处理耗时，不是固定 fps</span>
+      </div>
+      <div class="plot-wrap"><canvas id="wave"></canvas></div>
+      <div class="wave-meta" id="waveMeta">加速度 X/Y/Z 实线 · 角速度 X/Y/Z 虚线</div>
+      <div class="banner idle" id="banner">
+        <div>
+          <div class="banner-label" id="curLabel">—</div>
+          <div class="banner-sub" id="curMeta">等待数据…</div>
+        </div>
+      </div>
+      <div id="topList"></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="card">
+      <div class="card-head"><h2>连接状态</h2><span class="hint">诊断面板</span></div>
+      <dl class="kv">
+        <dt>设备</dt><dd id="kvDev">—</dd>
+        <dt>估算采样率</dt><dd id="kvFs">—</dd>
+        <dt>已推送样本</dt><dd id="kvN">0</dd>
+        <dt>窗口</dt><dd id="kvWindow">—</dd>
+        <dt>单次推理</dt><dd id="kvLatency">—</dd>
+        <dt>实际刷新间隔</dt><dd id="kvInterval">—</dd>
+        <dt>去重力</dt><dd id="kvGrav">—</dd>
+        <dt>窗口内加速度均值</dt><dd id="kvAcc">—</dd>
+        <dt>窗口内角速度 RMS</dt><dd id="kvGyro">—</dd>
+      </dl>
+      <div id="diag"></div>
+      <div id="err"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>触发记录</h2><span class="hint">最近 40 条</span></div>
+      <div id="logs"><div class="meta">还没有触发记录</div></div>
+    </section>
+  </div>
+</main>
+
+<script src="/live.js?v=20261120e"></script>
+</body>
+</html>
