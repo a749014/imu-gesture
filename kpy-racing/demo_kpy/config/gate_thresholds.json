@@ -1,0 +1,22 @@
+{
+  "gate": {
+    "impact_peak_min_g": 1.4,
+    "impact_width_max_sec": 0.04,
+    "impact_vertical_ratio_min": 0.55,
+    "impact_hf_ratio_min": 0.1,
+    "impact_post_quiet_frac": 0.6,
+    "persist_sec": 0.2,
+    "min_persist_frac": 0.35,
+    "start_score_thr": 0.35,
+    "end_confirm_sec": 0.3,
+    "lift_pre_vertical_var_max": 3.0,
+    "lift_start_speed_max": 0.08,
+    "lift_min_displacement_cm": 0.3,
+    "merge_window_sec": 1.1,
+    "min_gesture_sec": 0.12,
+    "max_gesture_sec": 2.2
+  },
+  "enabled": true,
+  "window_enabled": false,
+  "updated_at": "2026-12-06 19:11:16"
+}

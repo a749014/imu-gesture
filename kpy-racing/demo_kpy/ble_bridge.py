@@ -258,6 +258,50 @@ class BleBridge:
         self._thread.start()
         return {"ok": True, "session": self.session, "state": self._state, "sdk_available": True}
 
+    # ------------------------------------------------------------- model switch
+    def set_model(
+        self,
+        model_id: str,
+        step_sec=None,
+        threshold=None,
+        gravity_by=None,
+    ) -> dict:
+        """Switch the classifier of the live session without reconnecting.
+
+        The BLE link, SDK thread and HTTP session id stay untouched; only the
+        model id used by the next push and the buffered gesture state are
+        reset, so the page can change models while the sensor keeps streaming.
+
+        Parameters:
+            model_id: Model registry id, e.g. ``"kpy"`` or ``"lqc_tcnlstm"``.
+            step_sec: Optional new window hop for the engine.
+            threshold: Optional confidence threshold for the engine.
+            gravity_by: Optional gravity-removal mode.
+
+        Returns:
+            JSON-ready dict with ``ok`` and the active ``model_id``.
+
+        Example:
+            >>> bridge.set_model("lqc_tcnlstm")
+            {'ok': True, 'model_id': 'lqc_tcnlstm'}
+        """
+        with self._lock:
+            if not self.is_running:
+                return {"ok": False, "error": "服务端蓝牙未连接。"}
+            self._model_id = model_id or "kpy"
+            # Drop old detections and the half-finished gesture so the next
+            # classification always belongs to the newly selected model.
+            self._dets.clear()
+            try:
+                self.engine.reset(
+                    _to_float(step_sec), _to_float(threshold), self.session
+                )
+                if gravity_by:
+                    self.engine.configure(None, None, gravity_by)
+            except Exception as exc:  # pragma: no cover - defensive
+                LOGGER.warning("engine reset on model switch failed: %r", exc)
+            return {"ok": True, "model_id": self._model_id}
+
     # ------------------------------------------------------------------- stop
     def stop(self) -> dict:
         """Request a clean disconnect and wait for the SDK thread to exit.

@@ -1772,6 +1772,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._handle_live_window()
         if path == "/api/ble/connect":
             return self._handle_ble_connect()
+        if path == "/api/ble/model":
+            return self._handle_ble_model()
         if path == "/api/ble/disconnect":
             return self.send_json(BRIDGE.stop())
         if path == "/api/ble/command":
@@ -1800,6 +1802,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(result, 200 if result.get("ok") else 409)
         except Exception as exc:
             traceback.print_exc()
+            return self.send_json({"ok": False, "error": str(exc)}, 400)
+
+    def _handle_ble_model(self) -> None:
+        """Switch the classifier of a running BLE session without reconnecting."""
+        try:
+            payload = self.read_json_body()
+            result = BRIDGE.set_model(
+                payload.get("model_id") or "kpy",
+                step_sec=payload.get("step_sec"),
+                threshold=payload.get("threshold"),
+                gravity_by=payload.get("gravity_by"),
+            )
+            return self.send_json(result, 200 if result.get("ok") else 409)
+        except Exception as exc:
             return self.send_json({"ok": False, "error": str(exc)}, 400)
 
     def _handle_ble_command(self) -> None:

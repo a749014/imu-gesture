@@ -1,6 +1,6 @@
 {
   "active": {
-    "acc_thr_g": 0.02,
+    "acc_thr_g": 0.016,
     "gyro_thr_dps": 3.0,
     "rel_frac": 0.15,
     "close_sec": 0.05,
@@ -8,5 +8,5 @@
     "pre_sec": 0.2,
     "post_sec": 0.2
   },
-  "updated_at": "2026-12-06 14:49:16"
+  "updated_at": "2026-12-06 19:11:14"
 }

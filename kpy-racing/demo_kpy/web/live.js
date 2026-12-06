@@ -1732,4 +1732,48 @@ init();
 
 const gestureNames=['','向上滑','向下滑','顺时针画圈','逆时针画圈','双击','单击','向左滑','向右滑','连续左右滑','无动作'];
 fetch('/api/models').then(r=>r.json()).then(data=>{for(const [id,name] of Object.entries(data.models)){if(id!=='kpy')$('raceModel').add(new Option(name,id));}}).catch(e=>showError('模型列表读取失败'));
-$('raceModel').onchange=async()=>{await stopAll(true);$('resultHint').textContent='已切换模型，请连接设备或启动模拟数据';};
+
+/*
+ * Switch the classifier while keeping the BLE link alive.
+ * Server-side sessions update the bridge model id in place; Web Bluetooth and
+ * simulation keep their own link/timer and only reset the server buffer.
+ */
+async function switchRaceModel() {
+  const modelId = $('raceModel').value;
+  if (!S.running) {
+    $('resultHint').textContent = '已切换模型，请连接设备或启动模拟数据';
+    return;
+  }
+  try {
+    if (S.mode === 'srv') {
+      const res = await postJSON('/api/ble/model', {
+        model_id: modelId,
+        step_sec: Number($('stepInput').value) || S.step,
+        threshold: Number($('confInput').value) || S.threshold,
+        gravity_by: $('gravMode').value || 'auto',
+      });
+      if (!res.ok) throw new Error(res.error || '切换模型失败');
+    } else {
+      // Web Bluetooth and simulation: the push loop already reads the select
+      // on every batch, so clearing the server buffer is enough.
+      await resetServer();
+    }
+    S.out = [];
+    S.wave = [];
+    S.nWindows = 0;
+    S.lastDetection = null;
+    race.reset();
+    $('winStat').textContent = '0';
+    $('winBadge').textContent = '等待手指落桌';
+    $('winBadge').className = 'pill';
+    $('curClass').textContent = '—';
+    $('curClass').className = 'live-class idle';
+    $('curMeta').textContent = '已切换模型，等待下一次完整手势…';
+    $('top3').innerHTML = '<div class="muted small">暂无结果</div>';
+    $('resultHint').textContent = '已切换模型；蓝牙保持连接，等待下一次完整手势。';
+    toast(`已切换模型（蓝牙保持连接）：${modelId}`);
+  } catch (err) {
+    showError(`切换模型失败：${err.message}`);
+  }
+}
+$('raceModel').onchange = switchRaceModel;
