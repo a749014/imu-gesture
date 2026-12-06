@@ -1,3 +1,11 @@
 # cyber-demo 多模型适配层依赖（被 kpy-racing/demo_kpy/server.py 引用）
 numpy>=1.24,<3
 torch>=2.0,<3
+# lqc TCN+LSTM 适配层（形态学闭运算 + 训练集归一化统计）
+scipy>=1.10,<2
+# syf MiniRocket 适配层（numba 目前要求 Python <= 3.13）
+joblib>=1.3,<2
+pandas>=2.0,<4
+numba>=0.58,<1
+scikit-learn>=1.3,<2
+threadpoolctl>=3.0,<4

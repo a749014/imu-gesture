@@ -1,0 +1,12 @@
+{
+  "active": {
+    "acc_thr_g": 0.02,
+    "gyro_thr_dps": 3.0,
+    "rel_frac": 0.15,
+    "close_sec": 0.05,
+    "min_samples": 8,
+    "pre_sec": 0.2,
+    "post_sec": 0.2
+  },
+  "updated_at": "2026-12-06 14:49:16"
+}

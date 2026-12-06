@@ -1,35 +1,40 @@
 {
-  "default": "current",
+  "default": "asdeep_fusion",
   "models": {
-    "current": {
-      "name": "CNN–GRU · 20261120",
-      "adapter": "checkpoint",
-      "path": "run"
+    "asdeep_fusion": {
+      "name": "asdeep_IMUNet-Fusion",
+      "adapter": "asdeep_adapter:Adapter",
+      "path": "asdeep/imu-gesture/runs/features-20261122-113627"
     },
-    "features4": {
-      "name": "CNN–GRU · features(4) 候选",
-      "path": "training_features4/gru.pt",
-      "adapter": "retrained_adapter:Adapter"
+    "dxz_seqonly": {
+      "name": "dxz_MoE-SeqOnly",
+      "adapter": "dxz_adapter:Adapter",
+      "path": "dxz/moe_seqonly_best.pth"
     },
-    "pool_best": {
-      "adapter": "pool_adapter:Adapter",
-      "name": "池化优选 · 端点与均值",
-      "path": "training_features4/pool_best.pt"
+    "dxz_random": {
+      "name": "dxz_MoE-Random",
+      "adapter": "dxz_adapter:Adapter",
+      "path": "dxz/moe_random_best.pth"
     },
-    "features4_cnn": {
-      "path": "training_features4/cnn.pt",
-      "name": "小型 CNN · 五段均值池化",
-      "adapter": "retrained_adapter:Adapter"
+    "dyc_a9": {
+      "name": "dyc_A9-Ensemble",
+      "adapter": "dyc_adapter:Adapter",
+      "path": [
+        "dyc/runs/a9-20261130-180852",
+        "dyc/runs/a9-20261130-181016",
+        "dyc/runs/a9-20261130-181233",
+        "dyc/runs/a9-20261130-181743"
+      ]
     },
-    "dxz_seq": {
-      "name": "组员 DXZ · MoE 序列模型",
-      "adapter": "member_adapter:Adapter",
-      "path": "member_ver2/dxz/moe_seqonly_best.pth"
+    "syf_minirocket": {
+      "name": "syf_MiniRocket",
+      "adapter": "syf_adapter:Adapter",
+      "path": "syf/minirocket_selected/models/minirocket.joblib"
     },
-    "multiscale": {
-      "adapter": "multiscale:Adapter",
-      "path": "multiscale_run/best.pt",
-      "name": "多尺度 CNN–BiGRU · 六通道"
+    "lqc_tcnlstm": {
+      "name": "Takamatsu Tomori",
+      "adapter": "lqc_adapter:Adapter",
+      "path": "lqc/model/work/runs/g2_s42"
     }
   }
 }

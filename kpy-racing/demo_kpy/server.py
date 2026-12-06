@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import copy
 import json
+import math
 import mimetypes
 import os
 import tempfile
@@ -26,9 +28,11 @@ METRICS_PATH = ROOT / "metrics" / "metrics_summary.json"
 
 import sys
 sys.path.insert(0, str(ROOT / "model"))
+sys.path.insert(0, str(ROOT / "online_detection"))
 from imu_model import load_checkpoint, load_feature_bundle, normalize_inputs  # noqa: E402
-from live_features import extract_window_features  # noqa: E402
+from live_features import DEFAULT_CONFIG, extract_window_features  # noqa: E402
 from ble_bridge import BLE_SDK_AVAILABLE, BLE_SDK_ERROR, BleBridge  # noqa: E402
+from gesture_detector import DetectorConfig, OnlineDetector, StreamSample  # noqa: E402
 
 torch.set_num_threads(max(1, min(4, os.cpu_count() or 1)))
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
@@ -43,6 +47,452 @@ METRICS = json.loads(METRICS_PATH.read_text(encoding="utf-8")) if METRICS_PATH.e
 
 def json_bytes(data: dict) -> bytes:
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Activity-mask thresholds (the "start/end detection" knobs of live_features)
+# ---------------------------------------------------------------------------
+ACTIVE_CFG_PATH = ROOT / "config" / "active_thresholds.json"
+ACTIVE_DEFAULT_PATH = ROOT / "config" / "active_thresholds.default.json"
+
+# Inclusive numeric limits accepted from the browser. ``min_samples`` is an
+# integer count; every other key is a float with the same unit as live_features.
+ACTIVE_BOUNDS = {
+    "acc_thr_g": (0.001, 1.0),
+    "gyro_thr_dps": (0.1, 500.0),
+    "rel_frac": (0.01, 1.0),
+    "close_sec": (0.0, 0.5),
+    "min_samples": (1, 400),
+    "pre_sec": (0.0, 1.0),
+    "post_sec": (0.0, 1.0),
+}
+
+
+def sanitize_active(values) -> dict:
+    """Validate one activity-threshold mapping and clamp it to safe limits.
+
+    Parameters:
+        values: Mapping that must contain every key of ``ACTIVE_BOUNDS``.
+
+    Returns:
+        New dict with numeric values inside the allowed range; ``min_samples``
+        is rounded to an int.
+
+    Example:
+        sanitize_active({"acc_thr_g": 0.02, "gyro_thr_dps": 3.0,
+                         "rel_frac": 0.15, "close_sec": 0.05,
+                         "min_samples": 8})
+    """
+    if not isinstance(values, dict):
+        raise ValueError("active 必须是 JSON 对象。")
+    clean = {}
+    for key, (lo, hi) in ACTIVE_BOUNDS.items():
+        if key not in values:
+            raise ValueError(f"active 缺少字段：{key}")
+        try:
+            value = float(values[key])
+        except (TypeError, ValueError):
+            raise ValueError(f"active.{key} 必须是数字。") from None
+        if not np.isfinite(value):
+            raise ValueError(f"active.{key} 必须是有限数字。")
+        if not (lo <= value <= hi):
+            raise ValueError(f"active.{key} 必须在 {lo}–{hi} 之间。")
+        clean[key] = int(round(value)) if key == "min_samples" else float(value)
+    return clean
+
+
+def _write_json_atomic(path: Path, payload: dict) -> None:
+    """Write JSON through a temporary file so a crash cannot truncate it.
+
+    Parameters:
+        path: Destination file; parent directories are created on demand.
+        payload: JSON-serialisable dict.
+
+    Returns:
+        None.
+
+    Example:
+        _write_json_atomic(ACTIVE_CFG_PATH, {"active": {...}})
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _read_active_json(path: Path) -> dict | None:
+    """Read and validate one threshold file, tolerating a missing file.
+
+    Parameters:
+        path: JSON file holding either ``{"active": {...}}`` or the bare dict.
+
+    Returns:
+        Sanitised threshold dict, or None when the file is absent or invalid.
+
+    Example:
+        _read_active_json(ACTIVE_CFG_PATH)
+    """
+    if not path.exists():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+        block = raw.get("active") if isinstance(raw, dict) and "active" in raw else raw
+        if isinstance(block, dict):
+            # Files written by older versions lack pre_sec/post_sec; fill them
+            # from the current defaults instead of discarding the whole file.
+            known = {k: v for k, v in block.items() if k in ACTIVE_BOUNDS}
+            block = {**DEFAULT_CONFIG["active"], **known}
+        return sanitize_active(block)
+    except Exception as exc:  # a broken file must not kill the demo
+        print(f"[active] 忽略无法解析的阈值文件 {path}: {exc}")
+        return None
+
+
+ACTIVE_DEFAULTS = sanitize_active(DEFAULT_CONFIG["active"])
+
+
+def ensure_active_default_backup() -> dict:
+    """Return the pristine initial thresholds, creating/upgrading the backup.
+
+    An existing backup is kept as-is once it contains every current key. Files
+    written by older versions are upgraded in place: known values survive and
+    newly introduced keys take their default. The backup is otherwise never
+    overwritten, so "restore initial" keeps working after permanent saves.
+
+    Returns:
+        The threshold dict stored in ``active_thresholds.default.json``.
+
+    Example:
+        ensure_active_default_backup()["acc_thr_g"]
+    """
+    merged = dict(ACTIVE_DEFAULTS)
+    if ACTIVE_DEFAULT_PATH.exists():
+        try:
+            raw = json.loads(ACTIVE_DEFAULT_PATH.read_text(encoding="utf-8-sig"))
+            block = raw.get("active") if isinstance(raw, dict) and "active" in raw else raw
+            if isinstance(block, dict):
+                if set(ACTIVE_BOUNDS).issubset(block):
+                    return sanitize_active(block)
+                merged.update({k: v for k, v in block.items() if k in ACTIVE_BOUNDS})
+        except Exception as exc:
+            print(f"[active] 重建无法解析的初始值备份 {ACTIVE_DEFAULT_PATH}: {exc}")
+    merged = sanitize_active(merged)
+    _write_json_atomic(
+        ACTIVE_DEFAULT_PATH,
+        {"note": "初始阈值备份；页面“恢复初始值”读取此文件，请勿随意删除。", "active": merged},
+    )
+    return merged
+
+
+ACTIVE_DEFAULTS = ensure_active_default_backup()
+STARTUP_ACTIVE = _read_active_json(ACTIVE_CFG_PATH) or dict(ACTIVE_DEFAULTS)
+
+
+def load_saved_active() -> dict | None:
+    """Return the thresholds last saved permanently, or None.
+
+    Returns:
+        Sanitised dict from ``active_thresholds.json``, or None when absent.
+
+    Example:
+        load_saved_active()
+    """
+    return _read_active_json(ACTIVE_CFG_PATH)
+
+
+def save_active(values) -> dict:
+    """Persist thresholds so they survive a server restart.
+
+    Parameters:
+        values: Threshold mapping, validated by :func:`sanitize_active`.
+
+    Returns:
+        The cleaned dict that was written.
+
+    Example:
+        save_active({"acc_thr_g": 0.03, ...})
+    """
+    clean = sanitize_active(values)
+    _write_json_atomic(
+        ACTIVE_CFG_PATH,
+        {"active": clean, "updated_at": time.strftime("%Y-%m-%d %H:%M:%S")},
+    )
+    return clean
+
+
+def active_payload() -> dict:
+    """Describe effective, initial and persisted thresholds for the UI.
+
+    Returns:
+        JSON-ready dict with the live values, the backup values, the last
+        permanently saved values and the relative file paths.
+
+    Example:
+        active_payload()["active"]
+    """
+    saved = load_saved_active()
+    return {
+        "active": dict(LIVE.active_cfg),
+        "active_defaults": ensure_active_default_backup(),
+        "active_saved": saved,
+        "active_persisted": saved is not None,
+        "active_path": str(ACTIVE_CFG_PATH.relative_to(ROOT)),
+        "active_default_path": str(ACTIVE_DEFAULT_PATH.relative_to(ROOT)),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Start/end gate thresholds (DetectorConfig, the online_detection stage)
+# ---------------------------------------------------------------------------
+GATE_CFG_PATH = ROOT / "config" / "gate_thresholds.json"
+GATE_DEFAULT_PATH = ROOT / "config" / "gate_thresholds.default.json"
+
+# Only the parameters that a user can sensibly tune are exposed. ``fs`` and the
+# feature-name tuples stay under engine control because they are structural.
+GATE_BOUNDS = {
+    # START: table-contact impact + persistence
+    "impact_peak_min_g": (0.1, 10.0),
+    "impact_width_max_sec": (0.005, 0.2),
+    "impact_vertical_ratio_min": (0.0, 1.0),
+    "impact_hf_ratio_min": (0.0, 1.0),
+    "impact_post_quiet_frac": (0.0, 1.0),
+    "persist_sec": (0.05, 1.0),
+    "min_persist_frac": (0.0, 1.0),
+    "start_score_thr": (0.0, 1.0),
+    # STOP: lift confirmation + merge window
+    "end_confirm_sec": (0.05, 1.5),
+    "lift_pre_vertical_var_max": (0.0, 50.0),
+    "lift_start_speed_max": (0.0, 1.0),
+    "lift_min_displacement_cm": (0.0, 5.0),
+    "merge_window_sec": (0.0, 3.0),
+    # Gesture length guards
+    "min_gesture_sec": (0.02, 1.0),
+    "max_gesture_sec": (0.5, 5.0),
+}
+
+_GATE_DEFAULTS_OBJ = DetectorConfig()
+GATE_DEFAULTS = {
+    key: float(getattr(_GATE_DEFAULTS_OBJ, key)) for key in GATE_BOUNDS
+}
+
+
+def sanitize_gate(values) -> dict:
+    """Validate one start/end gate parameter mapping.
+
+    Parameters:
+        values: Mapping that must contain every key of ``GATE_BOUNDS``.
+
+    Returns:
+        New dict with finite floats inside the allowed range.
+
+    Raises:
+        ValueError: When a key is missing, non-numeric or out of range, or when
+            ``min_gesture_sec`` is not smaller than ``max_gesture_sec``.
+
+    Example:
+        sanitize_gate({"impact_peak_min_g": 1.5, ...})
+    """
+    if not isinstance(values, dict):
+        raise ValueError("gate 必须是 JSON 对象。")
+    clean = {}
+    for key, (lo, hi) in GATE_BOUNDS.items():
+        if key not in values:
+            raise ValueError(f"gate 缺少字段：{key}")
+        try:
+            value = float(values[key])
+        except (TypeError, ValueError):
+            raise ValueError(f"gate.{key} 必须是数字。") from None
+        if not np.isfinite(value):
+            raise ValueError(f"gate.{key} 必须是有限数字。")
+        if not (lo <= value <= hi):
+            raise ValueError(f"gate.{key} 必须在 {lo}–{hi} 之间。")
+        clean[key] = value
+    if clean["min_gesture_sec"] >= clean["max_gesture_sec"]:
+        raise ValueError("gate.min_gesture_sec 必须小于 gate.max_gesture_sec。")
+    return clean
+
+
+def _as_bool(value, name: str) -> bool:
+    """Coerce a JSON value into a boolean or raise a clear error.
+
+    Parameters:
+        value: ``True``/``False``, 0/1, or a common on/off string.
+        name: Field name used in the error message.
+
+    Returns:
+        The boolean value.
+
+    Raises:
+        ValueError: When the value is not a recognised boolean.
+
+    Example:
+        _as_bool("off", "gate_enabled")   # False
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("1", "true", "on", "yes"):
+            return True
+        if text in ("0", "false", "off", "no"):
+            return False
+    raise ValueError(f"{name} 必须是布尔值。")
+
+
+def _read_gate_json(path: Path) -> dict | None:
+    """Read and validate one gate-threshold file, tolerating bad input.
+
+    Parameters:
+        path: JSON file holding ``{"gate": {...}, "enabled": bool,
+            "window_enabled": bool}`` (older files may omit the switches).
+
+    Returns:
+        Dict with ``gate``, ``enabled`` and ``window_enabled``, or None when
+        the file is absent or invalid.
+
+    Example:
+        _read_gate_json(GATE_CFG_PATH)
+    """
+    if not path.exists():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+        block = raw.get("gate") if isinstance(raw, dict) and "gate" in raw else raw
+        if isinstance(block, dict):
+            known = {k: v for k, v in block.items() if k in GATE_BOUNDS}
+            block = {**GATE_DEFAULTS, **known}
+        enabled = raw.get("enabled", True) if isinstance(raw, dict) else True
+        window_enabled = (
+            raw.get("window_enabled", True) if isinstance(raw, dict) else True
+        )
+        return {
+            "gate": sanitize_gate(block),
+            "enabled": _as_bool(enabled, "gate_enabled"),
+            "window_enabled": _as_bool(window_enabled, "window_enabled"),
+        }
+    except Exception as exc:  # a broken file must not kill the demo
+        print(f"[gate] 忽略无法解析的门控文件 {path}: {exc}")
+        return None
+
+
+def ensure_gate_default_backup() -> dict:
+    """Return the pristine gate defaults, creating/upgrading the backup.
+
+    Returns:
+        The gate dict stored in ``gate_thresholds.default.json``.
+
+    Example:
+        ensure_gate_default_backup()["impact_peak_min_g"]
+    """
+    merged = dict(GATE_DEFAULTS)
+    if GATE_DEFAULT_PATH.exists():
+        try:
+            raw = json.loads(GATE_DEFAULT_PATH.read_text(encoding="utf-8-sig"))
+            block = raw.get("gate") if isinstance(raw, dict) and "gate" in raw else raw
+            if isinstance(block, dict):
+                if set(GATE_BOUNDS).issubset(block):
+                    return sanitize_gate(block)
+                merged.update({k: v for k, v in block.items() if k in GATE_BOUNDS})
+        except Exception as exc:
+            print(f"[gate] 重建无法解析的初始值备份 {GATE_DEFAULT_PATH}: {exc}")
+    merged = sanitize_gate(merged)
+    _write_json_atomic(
+        GATE_DEFAULT_PATH,
+        {
+            "note": "起止门控初始阈值备份；页面“恢复初始值”读取此文件。",
+            "gate": merged,
+            "enabled": True,
+            "window_enabled": True,
+        },
+    )
+    return merged
+
+
+GATE_DEFAULTS = ensure_gate_default_backup()
+_STARTUP_GATE_CFG = _read_gate_json(GATE_CFG_PATH)
+STARTUP_GATE = (
+    dict(_STARTUP_GATE_CFG["gate"])
+    if _STARTUP_GATE_CFG is not None
+    else dict(GATE_DEFAULTS)
+)
+STARTUP_GATE_ENABLED = (
+    bool(_STARTUP_GATE_CFG["enabled"])
+    if _STARTUP_GATE_CFG is not None
+    else True
+)
+STARTUP_WINDOW_ENABLED = (
+    bool(_STARTUP_GATE_CFG["window_enabled"])
+    if _STARTUP_GATE_CFG is not None
+    else True
+)
+
+
+def load_saved_gate() -> dict | None:
+    """Return the gate thresholds and switches last saved permanently.
+
+    Returns:
+        Dict with ``gate``, ``enabled`` and ``window_enabled``, or None.
+
+    Example:
+        load_saved_gate()
+    """
+    return _read_gate_json(GATE_CFG_PATH)
+
+
+def save_gate(values, enabled=True, window_enabled=True) -> dict:
+    """Persist gate thresholds and mode switches across restarts.
+
+    Parameters:
+        values: Gate mapping validated by :func:`sanitize_gate`.
+        enabled: Whether the causal start/end gate is enabled.
+        window_enabled: Whether a classification window is extracted.
+
+    Returns:
+        The cleaned gate dict that was written.
+
+    Example:
+        save_gate({"impact_peak_min_g": 1.8, ...}, True, False)
+    """
+    clean = sanitize_gate(values)
+    _write_json_atomic(
+        GATE_CFG_PATH,
+        {
+            "gate": clean,
+            "enabled": bool(enabled),
+            "window_enabled": bool(window_enabled),
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        },
+    )
+    return clean
+
+
+def gate_payload() -> dict:
+    """Describe effective, initial and persisted gate settings for the UI.
+
+    Returns:
+        JSON-ready dict mirroring :func:`active_payload`, including the
+        ``gate_enabled`` / ``window_enabled`` switches.
+
+    Example:
+        gate_payload()["gate"]
+    """
+    saved = load_saved_gate()
+    return {
+        "gate": dict(LIVE.gate_values),
+        "gate_enabled": bool(LIVE.gate_enabled),
+        "window_enabled": bool(LIVE.window_enabled),
+        "gate_defaults": ensure_gate_default_backup(),
+        "gate_saved": saved["gate"] if saved is not None else None,
+        "gate_saved_enabled": saved["enabled"] if saved is not None else None,
+        "gate_saved_window_enabled": (
+            saved["window_enabled"] if saved is not None else None
+        ),
+        "gate_persisted": saved is not None,
+        "gate_path": str(GATE_CFG_PATH.relative_to(ROOT)),
+        "gate_default_path": str(GATE_DEFAULT_PATH.relative_to(ROOT)),
+    }
 
 
 def predict_bundle(zip_path: Path, filename: str) -> dict:
@@ -139,9 +589,10 @@ class LiveInferenceEngine:
 
     The browser pushes batches of ``[ax, ay, az, gx, gy, gz, roll, pitch, yaw]``
     samples (g, deg/s, deg) together with a monotonically increasing millisecond
-    timeline. The engine keeps a short ring buffer, resamples every 2 s window
-    onto a strict 200 Hz grid (400 points), builds the exact 22 + 382 model
-    input with :mod:`live_features`, and slides forward by ``step_sec``.
+    timeline. A causal finger-contact detector gates the stream: only a
+    complete table-contact -> drawing -> finger-up cycle builds one 2 s /
+    400-point window, which then goes through the unchanged ResNet feature and
+    inference path.
 
     A single shared engine is used because the demo has one sensor and one
     browser tab. All state mutation is protected by an ``RLock``.
@@ -156,6 +607,10 @@ class LiveInferenceEngine:
         window_sec=2.0,
         step_sec=0.5,
         threshold=0.55,
+        active_cfg=None,
+        gate_cfg=None,
+        gate_enabled=True,
+        window_enabled=True,
     ):
         """Create the engine and freeze the checkpoint metadata it depends on.
 
@@ -168,6 +623,14 @@ class LiveInferenceEngine:
             window_sec: Window length in seconds (2 s = 400 points).
             step_sec: Default hop between consecutive windows.
             threshold: Confidence below which the demo reports no gesture.
+            active_cfg: Activity-mask thresholds used to find the start/end of
+                motion inside each window; defaults to the live_features values.
+            gate_cfg: Start/end gate parameters (``GATE_BOUNDS`` subset of
+                ``DetectorConfig``); defaults to the detector defaults.
+            gate_enabled: Run the causal finger-contact gate. When disabled the
+                engine falls back to fixed-stride sliding-window inference.
+            window_enabled: Build and classify the gesture window after the
+                gate confirms a lift. Only meaningful while ``gate_enabled``.
 
         Example:
             engine = LiveInferenceEngine(model, ckpt, "cpu")
@@ -189,22 +652,345 @@ class LiveInferenceEngine:
         self.step_sec = float(step_sec)
         self.threshold = float(threshold)
         self.gravity_by = None
+        # Base feature config for one window; the mutable copy of ``active`` is
+        # merged in at prediction time so the UI can swap thresholds live.
+        self._feature_cfg = copy.deepcopy(DEFAULT_CONFIG)
+        self.active_cfg = dict(active_cfg or DEFAULT_CONFIG["active"])
+        # Tunable subset of DetectorConfig; kept separately so a sample-rate
+        # switch can rebuild the detector without losing user settings.
+        self.gate_values = dict(gate_cfg or GATE_DEFAULTS)
+        self._gate_fs = self.fs
+        self.gate_enabled = bool(gate_enabled)
+        self.window_enabled = bool(window_enabled)
+        self.next_end_ms: float | None = None
         self._lock = threading.RLock()
         self._infer_lock = threading.Lock()
         self._reset_state()
 
+    def _make_gate_cfg(self, fs: float) -> DetectorConfig:
+        """Build a DetectorConfig at ``fs`` from the current gate values.
+
+        Parameters:
+            fs: Sampling rate in Hz the detector will run at.
+
+        Returns:
+            A fresh ``DetectorConfig`` with the user-tunable fields applied.
+
+        Example:
+            cfg = engine._make_gate_cfg(200.0)
+        """
+        return DetectorConfig(
+            fs=float(fs),
+            vertical_mode="body_z",
+            reset_gap_sec=0.5,
+            **self.gate_values,
+        )
+
+    def _restart_gate(self, message: str, fs: float | None = None) -> None:
+        """Rebuild the detector state after a gate-parameter or rate change.
+
+        Parameters:
+            message: Status text shown in the live UI.
+            fs: Detector sampling rate; None keeps the model rate.
+
+        Returns:
+            None.
+
+        Example:
+            engine._restart_gate("门控参数已更新。")
+        """
+        target_fs = self._gate_fs if fs is None else float(fs)
+        self._gate_fs = target_fs
+        self.gate_cfg = self._make_gate_cfg(target_fs)
+        self.gate_detector = OnlineDetector(self.gate_cfg)
+        self.gate_group_id = 0
+        self.gate_origin_ms = None
+        self.gate_last_ms = None
+        self.gate_seen_gestures = 0
+        self.gate_jobs.clear()
+        self.gate_state = "waiting_contact"
+        self.gate_message = message
+        self.next_end_ms = None
+
+    def gate_mode_message(self) -> tuple[str, str]:
+        """Describe the current gate/window mode for the live diagnostics.
+
+        Returns:
+            ``(state, message)`` pair suitable for the status payload.
+
+        Example:
+            engine.gate_mode_message()
+        """
+        if not self.gate_enabled:
+            return "disabled", "起止门控已关闭；按固定步长滑窗识别。"
+        if not self.window_enabled:
+            return (
+                "gate_only",
+                "起止门控已开启、截取窗口已关闭；每个完整手势使用固定 2 s 窗口分类。",
+            )
+        return "waiting_contact", "等待手指落桌；检测到有效接触后才会启动动作识别。"
+
     def _reset_state(self) -> None:
-        """Drop every buffered sample and every scheduled window position."""
+        """Drop stream buffers and reset the causal finger-contact gate."""
         self.times: list[float] = []
         self.acc: list[tuple[float, float, float]] = []
         self.gyro: list[tuple[float, float, float]] = []
         self.ang: list[tuple[float, float, float]] = []
-        self.next_end_ms: float | None = None
         self.received = 0
         self.windows = 0
         self.last: dict | None = None
         self.arrivals: deque[tuple[float, int]] = deque()
         self.session: str | None = None
+
+        # The detector runs on the raw IMU stream. A classifier window is
+        # emitted only after a confirmed table-contact -> drawing -> finger-up
+        # cycle; ordinary motion never reaches the ResNet.
+        self.gate_cfg = self._make_gate_cfg(self._gate_fs)
+        self.gate_detector = OnlineDetector(self.gate_cfg)
+        self.gate_group_id = 0
+        self.gate_origin_ms: float | None = None
+        self.gate_last_ms: float | None = None
+        self.gate_seen_gestures = 0
+        self.gate_jobs: list[dict] = []
+        self.gesture_count = 0
+        self.gate_rejected = 0
+        self.next_end_ms = None
+        self.gate_state, self.gate_message = self.gate_mode_message()
+
+    def _configure_gate_rate(self, rate: float) -> None:
+        """Match the causal detector's derivative/filter rate to the sensor."""
+        # This demo currently exposes 100 Hz and 200 Hz sensor output modes.
+        # Snap noisy arrival-rate estimates to those nominal rates.
+        detector_fs = 200.0 if rate >= 150.0 else 100.0
+        detector_fs = float(min(500.0, max(20.0, detector_fs)))
+        if abs(detector_fs - self.gate_cfg.fs) / max(self.gate_cfg.fs, 1.0) > 0.05:
+            self._restart_gate(
+                "采样率已更新，正在重新建立静息基线。", fs=detector_fs
+            )
+
+    def _start_gate_group(self, timestamp_ms: float) -> None:
+        """Start a fresh detector group after a new stream or a long data gap."""
+        self.gate_group_id += 1
+        self.gate_detector.start_group(self.gate_group_id, 0)
+        self.gate_origin_ms = float(timestamp_ms)
+        self.gate_last_ms = None
+        self.gate_seen_gestures = len(self.gate_detector.gestures)
+        self.gate_jobs = [
+            job for job in self.gate_jobs
+            if job.get("group_id") == self.gate_group_id
+        ]
+
+    def _collect_gate_jobs(self) -> None:
+        """Remember newly confirmed starts; the detector owns their live state."""
+        gestures = self.gate_detector.gestures
+        while self.gate_seen_gestures < len(gestures):
+            gesture = gestures[self.gate_seen_gestures]
+            self.gate_seen_gestures += 1
+            if (
+                self.gate_origin_ms is None
+                or int(gesture.group) != self.gate_group_id
+            ):
+                continue
+            start_ms = self.gate_origin_ms + float(gesture.start_t) * 1000.0
+            self.gate_jobs.append({
+                "gesture": gesture,
+                "group_id": self.gate_group_id,
+                "start_ms": start_ms,
+                "window_start_ms": start_ms,
+                "window_end_ms": start_ms + self.window_sec * 1000.0,
+            })
+
+    @staticmethod
+    def _fallback_angles(acc: np.ndarray) -> np.ndarray:
+        """Estimate roll/pitch from gravity when the sensor omits angle frames."""
+        ax, ay, az = np.asarray(acc, dtype=float)
+        roll = np.degrees(np.arctan2(ay, az))
+        pitch = np.degrees(np.arctan2(-ax, np.sqrt(ay * ay + az * az)))
+        return np.array([roll, pitch, 0.0], dtype=float)
+
+    def _feed_gesture_gate(self, timestamp_ms: float, row: np.ndarray, rate: float) -> None:
+        """Feed one raw IMU sample into the causal start/end detector."""
+        self._configure_gate_rate(rate)
+        if self.gate_origin_ms is None:
+            self._start_gate_group(timestamp_ms)
+        elif (
+            self.gate_last_ms is not None
+            and timestamp_ms - self.gate_last_ms > self.gate_cfg.reset_gap_sec * 1000.0
+        ):
+            old_group = self.gate_group_id
+            self.gate_detector.finish_group("gap")
+            self._collect_gate_jobs()
+            # A stream gap is not proof that the finger was lifted. Discard
+            # unfinished jobs from that group rather than inventing an END.
+            self.gate_jobs = [
+                job for job in self.gate_jobs
+                if job.get("group_id") != old_group
+            ]
+            self._start_gate_group(timestamp_ms)
+
+        assert self.gate_origin_ms is not None
+        local_t = max(0.0, (float(timestamp_ms) - self.gate_origin_ms) / 1000.0)
+        acc = np.asarray(row[:3], dtype=float)
+        gyro = np.asarray(row[3:6], dtype=float)
+        angles = (
+            np.asarray(row[6:9], dtype=float)
+            if len(row) >= 9 else np.full(3, np.nan, dtype=float)
+        )
+        if not np.all(np.isfinite(angles)):
+            angles = self._fallback_angles(acc)
+
+        sample = StreamSample(
+            group=self.gate_group_id,
+            t=local_t,
+            movement_id=0,
+            acc=acc,
+            gyro=gyro,
+            angles=angles,
+        )
+        self.gate_detector.process(sample)
+        self._collect_gate_jobs()
+        self.gate_last_ms = float(timestamp_ms)
+
+        # The detector's decisions only look back a few seconds. Keep a short
+        # trace just like detect_realtime.py so long sessions stay memory-flat.
+        if len(self.gate_detector.rows) > int(self.gate_cfg.fs * 5):
+            cutoff = local_t - 3.0
+            rows = self.gate_detector.rows
+            keep_from = len(rows)
+            for i, trace_row in enumerate(rows):
+                if (
+                    int(trace_row.get("group", -1)) == self.gate_group_id
+                    and float(trace_row.get("t", -1.0)) >= cutoff
+                ):
+                    keep_from = i
+                    break
+            if keep_from:
+                del rows[:keep_from]
+
+        self._refresh_gate_status()
+
+    def _refresh_gate_status(self) -> None:
+        """Expose a concise state for the live UI."""
+        if self.gate_detector.pending is not None:
+            self.gate_state = "confirming_start"
+            self.gate_message = "检测到接触候选，正在确认落桌和持续动作……"
+            return
+        if self.gate_detector.state == OnlineDetector.ACTIVE:
+            self.gate_state = "active"
+            self.gate_message = "手势进行中；保持接触完成动作，抬起手指结束。"
+            return
+        waiting = any(
+            job.get("group_id") == self.gate_group_id
+            and job["gesture"].end_t is not None
+            and job["gesture"].end_reason == "quiet"
+            and bool(job["gesture"].valid)
+            for job in self.gate_jobs
+        )
+        if waiting:
+            self.gate_state = "settling"
+            self.gate_message = "已检测到抬指，正在确认手势完整性并准备分类……"
+        else:
+            self.gate_state = "waiting_contact"
+            self.gate_message = "等待手指落桌；不规则晃动不会直接触发动作分类。"
+
+    def _predict_ready_gestures(self, model_id: str) -> list[dict]:
+        """Classify only complete, lift-confirmed gestures using a 2 s window."""
+        if not self.times:
+            return []
+        now_ms = float(self.times[-1])
+        detections: list[dict] = []
+        keep_jobs: list[dict] = []
+        merge_ms = self.gate_cfg.merge_window_sec * 1000.0
+
+        for job in self.gate_jobs:
+            gesture = job["gesture"]
+            if int(job["group_id"]) != self.gate_group_id:
+                continue
+            if gesture.end_t is None:
+                keep_jobs.append(job)
+                continue
+            if gesture.end_reason != "quiet" or not bool(gesture.valid):
+                self.gate_rejected += 1
+                continue
+
+            # If a new candidate has appeared inside the merge window, let
+            # the detector confirm/reject it before classifying the old interval.
+            pending = self.gate_detector.pending
+            if (
+                pending is not None
+                and float(pending.get("t", math.inf)) - float(gesture.end_t) <= self.gate_cfg.merge_window_sec
+            ):
+                keep_jobs.append(job)
+                continue
+
+            gesture_end_ms = self.gate_origin_ms + float(gesture.end_t) * 1000.0
+            # 截取窗口开启：从动作起点开始、包含起止标记的窗口；
+            # 关闭：退回到以动作终点结尾的固定 2 s 窗口。
+            if self.window_enabled:
+                window_start_ms = float(job["window_start_ms"])
+                window_end_ms = float(job["window_end_ms"])
+            else:
+                window_end_ms = gesture_end_ms
+                window_start_ms = gesture_end_ms - self.window_sec * 1000.0
+            ready_ms = max(window_end_ms, gesture_end_ms + merge_ms)
+            if now_ms + 1e-6 < ready_ms:
+                keep_jobs.append(job)
+                continue
+
+            window = self._build_window(window_start_ms, window_end_ms)
+            if window is None:
+                self.gate_rejected += 1
+                continue
+
+            det = self._predict_window(
+                window[0], window[1], window[2],
+                window_start_ms,
+                window_end_ms,
+                window[3],
+                model_id,
+            )
+            self.gesture_count += 1
+            gesture_raw = max(
+                0,
+                bisect.bisect_right(self.times, gesture_end_ms)
+                - bisect.bisect_left(self.times, float(job["start_ms"])),
+            )
+            det.update({
+                "gate_passed": True,
+                "gesture_index": self.gesture_count,
+                "window_mode": "gesture" if self.window_enabled else "fixed",
+                "gesture_start_s": round(float(job["start_ms"]) / 1000.0, 3),
+                "gesture_end_s": round(float(gesture_end_ms) / 1000.0, 3),
+                "gesture_duration_s": round(
+                    max(0.0, float(gesture.end_t) - float(gesture.start_t)), 3
+                ),
+                "gesture_raw_samples": int(gesture_raw),
+                "gesture_reactivations": int(gesture.reactivations),
+                "start_score": round(float(gesture.start_score), 4),
+                "end_score": round(float(gesture.end_score), 4),
+                "gate_end_reason": gesture.end_reason,
+            })
+            # One line per completed detection: raw gesture length plus the
+            # start/end offsets relative to the detector group origin.
+            print(
+                f"[detect] #{self.gesture_count}"
+                f" window_mode={'gesture' if self.window_enabled else 'fixed'}"
+                f" raw_samples={gesture_raw}"
+                f" window_raw_samples={int(det['samples_in_window'])}"
+                f" start_t={float(gesture.start_t):.3f}s"
+                f" end_t={float(gesture.end_t):.3f}s"
+                f" duration_s={float(gesture.end_t) - float(gesture.start_t):.3f}"
+                f" movement_id={int(det['predicted_MovementId'])}"
+                f" confidence={float(det['confidence']):.3f}",
+                flush=True,
+            )
+            detections.append(det)
+            self.windows += 1
+            self.last = det
+
+        self.gate_jobs = keep_jobs
+        self._refresh_gate_status()
+        return detections
 
     def reset(self, step_sec=None, threshold=None, session=None) -> dict:
         """Clear the stream buffer and optionally apply new UI settings.
@@ -243,6 +1029,63 @@ class LiveInferenceEngine:
         with self._lock:
             self._apply_settings(step_sec, threshold, gravity_by)
             return self.status()
+
+    def set_active_cfg(self, values) -> dict:
+        """Replace the activity-mask thresholds used by the next window.
+
+        Parameters:
+            values: Mapping with the five ``live_features`` active keys; the
+                caller is expected to have validated it first.
+
+        Returns:
+            Copy of the thresholds now in effect.
+
+        Example:
+            engine.set_active_cfg({"acc_thr_g": 0.03, "gyro_thr_dps": 4.0,
+                                   "rel_frac": 0.2, "close_sec": 0.05,
+                                   "min_samples": 8})
+        """
+        with self._lock:
+            self.active_cfg = {
+                key: values[key] for key in DEFAULT_CONFIG["active"]
+            }
+            return dict(self.active_cfg)
+
+    def set_gate_config(
+        self,
+        values=None,
+        gate_enabled=None,
+        window_enabled=None,
+    ) -> dict:
+        """Update gate thresholds and/or the gate/window switches.
+
+        Parameters:
+            values: Full ``GATE_BOUNDS`` mapping, or None to keep the current
+                thresholds.
+            gate_enabled: Enable/disable the causal start/end gate.
+            window_enabled: Enable/disable classification-window extraction;
+                only meaningful while the gate is enabled.
+
+        Returns:
+            Dict with ``gate``, ``gate_enabled`` and ``window_enabled``.
+
+        Example:
+            engine.set_gate_config(gate_enabled=False)
+        """
+        with self._lock:
+            if values is not None:
+                self.gate_values = {key: values[key] for key in GATE_BOUNDS}
+            if gate_enabled is not None:
+                self.gate_enabled = bool(gate_enabled)
+            if window_enabled is not None:
+                self.window_enabled = bool(window_enabled)
+            self._restart_gate("门控配置已更新，正在重新建立静息基线。")
+            self.gate_state, self.gate_message = self.gate_mode_message()
+            return {
+                "gate": dict(self.gate_values),
+                "gate_enabled": self.gate_enabled,
+                "window_enabled": self.window_enabled,
+            }
 
     def _apply_settings(self, step_sec, threshold, gravity_by) -> None:
         """Validate and store settings shared by reset/configure.
@@ -385,6 +1228,8 @@ class LiveInferenceEngine:
             det = engine._predict_window(acc, gyro, ang, 0.0, 2000.0, 390)
         """
         t0 = time.perf_counter()
+        cfg = copy.deepcopy(self._feature_cfg)
+        cfg["active"] = dict(self.active_cfg)
         sequence, glob, meta = extract_window_features(
             acc,
             gyro,
@@ -392,6 +1237,7 @@ class LiveInferenceEngine:
             self.sequence_names,
             self.global_names,
             fs=self.fs,
+            cfg=cfg,
             gravity_by=self.gravity_by,
         )
         if model_id == "kpy":
@@ -441,7 +1287,7 @@ class LiveInferenceEngine:
         return det
 
     def push(self, samples, times=None, device_rate=None, session=None, model_id="kpy") -> dict:
-        """Append a Bluetooth batch and emit every window that became ready.
+        """Append a Bluetooth batch and emit only completed, lift-confirmed gestures.
 
         Parameters:
             samples: ``(N, 9)`` list of ``[ax, ay, az, gx, gy, gz, r, p, y]``.
@@ -491,8 +1337,6 @@ class LiveInferenceEngine:
                 self._reset_state()
             if session:
                 self.session = session
-            win_ms = self.window_sec * 1000.0
-            step_ms = self.step_sec * 1000.0
             last_time = self.times[-1] if self.times else None
             fallback = last_time if last_time is not None else 0.0
 
@@ -503,7 +1347,7 @@ class LiveInferenceEngine:
                 if not np.isfinite(t):
                     t = fallback + 1000.0 / rate
                 if last_time is not None and t <= last_time:
-                    t = last_time + 1000.0 / self.fs
+                    t = last_time + 1000.0 / rate
                 if len(row) >= 9 and np.isfinite(row[6:9]).all():
                     angle = (float(row[6]), float(row[7]), float(row[8]))
                 else:
@@ -513,6 +1357,8 @@ class LiveInferenceEngine:
                 self.gyro.append((float(row[3]), float(row[4]), float(row[5])))
                 self.ang.append(angle)
                 self.received += 1
+                if self.gate_enabled:
+                    self._feed_gesture_gate(t, row, rate)
                 last_time = t
                 fallback = t
 
@@ -529,42 +1375,122 @@ class LiveInferenceEngine:
                     del self.acc[:drop]
                     del self.gyro[:drop]
                     del self.ang[:drop]
-                if self.next_end_ms is None:
-                    self.next_end_ms = self.times[0] + win_ms
 
-            detections = []
-            attempts = 0
-            while (
-                self.times
-                and self.next_end_ms is not None
-                and self.times[-1] >= self.next_end_ms
-                and attempts < 4
-            ):
-                start_ms = self.next_end_ms - win_ms
-                window = self._build_window(start_ms, self.next_end_ms)
-                if window is None:
-                    self.next_end_ms += step_ms
-                    attempts += 1
-                    continue
-                det = self._predict_window(
-                    window[0], window[1], window[2], start_ms, self.next_end_ms, window[3], model_id
-                )
-                detections.append(det)
-                self.windows += 1
-                self.last = det
+            if self.gate_enabled:
+                # The causal finger-contact detector is the only trigger for
+                # classification. With window extraction disabled it still
+                # tracks starts/ends but emits nothing.
+                detections = self._predict_ready_gestures(model_id)
+            else:
+                detections = self._predict_sliding(model_id)
+            return self._push_response(detections, session)
+
+    def _predict_sliding(self, model_id: str) -> list[dict]:
+        """Classify fixed-stride 2 s windows when the contact gate is off.
+
+        Parameters:
+            model_id: Model registry id, e.g. ``"kpy"``.
+
+        Returns:
+            New detections produced by the windows that became ready.
+
+        Example:
+            engine._predict_sliding("kpy")
+        """
+        if not self.times:
+            return []
+        win_ms = self.window_sec * 1000.0
+        step_ms = self.step_sec * 1000.0
+        if self.next_end_ms is None:
+            self.next_end_ms = self.times[0] + win_ms
+
+        detections: list[dict] = []
+        attempts = 0
+        while (
+            self.times
+            and self.next_end_ms is not None
+            and self.times[-1] >= self.next_end_ms
+            and attempts < 4
+        ):
+            start_ms = self.next_end_ms - win_ms
+            window = self._build_window(start_ms, self.next_end_ms)
+            if window is None:
                 self.next_end_ms += step_ms
                 attempts += 1
+                continue
+            det = self._predict_window(
+                window[0], window[1], window[2], start_ms, self.next_end_ms,
+                window[3], model_id,
+            )
+            det.update({
+                "gate_passed": False,
+                "gate_end_reason": "disabled",
+                "sliding_window": True,
+                "gesture_index": self.windows + 1,
+            })
+            print(
+                f"[detect] sliding raw_samples={int(window[3])}"
+                f" start_t={start_ms / 1000.0:.3f}s"
+                f" end_t={self.next_end_ms / 1000.0:.3f}s"
+                f" movement_id={int(det['predicted_MovementId'])}"
+                f" confidence={float(det['confidence']):.3f}",
+                flush=True,
+            )
+            detections.append(det)
+            self.windows += 1
+            self.last = det
+            self.next_end_ms += step_ms
+            attempts += 1
 
-            if (
-                self.times
-                and self.next_end_ms is not None
-                and self.times[-1] - self.next_end_ms > 6.0 * step_ms
-            ):
-                # The inference thread fell behind: jump to the live edge
-                # instead of replaying a long backlog of stale windows.
-                self.next_end_ms = self.times[-1] - win_ms + step_ms
+        if (
+            self.times
+            and self.next_end_ms is not None
+            and self.times[-1] - self.next_end_ms > 6.0 * step_ms
+        ):
+            # The inference thread fell behind: jump to the live edge.
+            self.next_end_ms = self.times[-1] - win_ms + step_ms
+        return detections
 
-            return self._push_response(detections, session)
+    def _next_in_ms(self) -> float | None:
+        """Estimate how long until the next window can be classified.
+
+        Returns:
+            Milliseconds until the next ready window, or None when no window is
+            pending (gate-only mode or empty buffer).
+
+        Example:
+            engine._next_in_ms()
+        """
+        if not self.times:
+            return None
+        if not self.gate_enabled:
+            if self.next_end_ms is None:
+                return None
+            return max(0.0, self.next_end_ms - self.times[-1])
+        ready_times = []
+        pending = self.gate_detector.pending
+        for job in self.gate_jobs:
+            gesture = job["gesture"]
+            if gesture.end_t is not None and gesture.end_reason == "quiet":
+                if (
+                    pending is not None
+                    and float(pending.get("t", math.inf)) - float(gesture.end_t)
+                    <= self.gate_cfg.merge_window_sec
+                ):
+                    continue
+                end_ms = self.gate_origin_ms + float(gesture.end_t) * 1000.0
+                window_end_ms = (
+                    float(job["window_end_ms"]) if self.window_enabled else end_ms
+                )
+                ready_times.append(
+                    max(
+                        window_end_ms,
+                        end_ms + self.gate_cfg.merge_window_sec * 1000.0,
+                    )
+                )
+        if not ready_times:
+            return None
+        return max(0.0, min(ready_times) - self.times[-1])
 
     def _push_response(self, detections, session) -> dict:
         """Assemble the common push response payload.
@@ -582,9 +1508,7 @@ class LiveInferenceEngine:
         buffered_seconds = (
             (self.times[-1] - self.times[0]) / 1000.0 if len(self.times) >= 2 else 0.0
         )
-        next_in = None
-        if self.next_end_ms is not None and self.times:
-            next_in = max(0.0, self.next_end_ms - self.times[-1])
+        next_in = self._next_in_ms()
         rate = self._measured_rate()
         return {
             "ok": True,
@@ -595,6 +1519,15 @@ class LiveInferenceEngine:
             "windows": self.windows,
             "detections": detections,
             "last": self.last,
+            "gesture_count": self.gesture_count,
+            "gate_enabled": self.gate_enabled,
+            "window_enabled": self.window_enabled,
+            "gate_state": self.gate_state,
+            "gate_message": self.gate_message,
+            "gate_rejected": self.gate_rejected,
+            "rejected_impacts": int(self.gate_detector.rejected_impacts),
+            "rejected_lifts": int(self.gate_detector.rejected_lifts),
+            "pending_gestures": len(self.gate_jobs),
             "measured_rate": round(float(rate), 2) if rate is not None else None,
             "next_window_in_ms": next_in,
             "config": {
@@ -650,9 +1583,7 @@ class LiveInferenceEngine:
                 if len(self.times) >= 2
                 else 0.0
             )
-            next_in = None
-            if self.next_end_ms is not None and self.times:
-                next_in = max(0.0, self.next_end_ms - self.times[-1])
+            next_in = self._next_in_ms()
             rate = self._measured_rate()
             return {
                 "ok": True,
@@ -666,13 +1597,30 @@ class LiveInferenceEngine:
                 "buffered": len(self.times),
                 "buffered_seconds": round(float(buffered_seconds), 3),
                 "windows": self.windows,
+                "gesture_count": self.gesture_count,
+                "gate_enabled": self.gate_enabled,
+                "window_enabled": self.window_enabled,
+                "gate_state": self.gate_state,
+                "gate_message": self.gate_message,
+                "gate_rejected": self.gate_rejected,
+                "rejected_impacts": int(self.gate_detector.rejected_impacts),
+                "rejected_lifts": int(self.gate_detector.rejected_lifts),
+                "pending_gestures": len(self.gate_jobs),
                 "measured_rate": round(float(rate), 2) if rate is not None else None,
                 "next_window_in_ms": next_in,
                 "last": self.last,
             }
 
 
-LIVE = LiveInferenceEngine(MODEL, CHECKPOINT, DEVICE)
+LIVE = LiveInferenceEngine(
+    MODEL,
+    CHECKPOINT,
+    DEVICE,
+    active_cfg=STARTUP_ACTIVE,
+    gate_cfg=STARTUP_GATE,
+    gate_enabled=STARTUP_GATE_ENABLED,
+    window_enabled=STARTUP_WINDOW_ENABLED,
+)
 # Server-side BLE fallback: used when the browser has no Web Bluetooth. It owns
 # the BWT901BLE5.0_python_sdk session and pushes samples into LIVE directly.
 BRIDGE = BleBridge(LIVE)
@@ -750,7 +1698,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         if path == "/api/models":
-            return self.send_json({"models": {"kpy": "KPY · ResNet-1D", **{key: spec["name"] for key, spec in other_models.config["models"].items()}}})
+            return self.send_json({"models": {"kpy": "kpy_ResNet-1D", **{key: spec["name"] for key, spec in other_models.config["models"].items()}}})
         if path == "/api/health":
             return self.send_json({
                 "ok": True,
@@ -778,6 +1726,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/live/config", "/api/live/status"):
             payload = LIVE.status()
             payload["classes"] = CLASSES
+            payload.update(active_payload())
+            payload.update(gate_payload())
             return self.send_json(payload)
         if path == "/api/model_info":
             return self.send_json({
@@ -906,12 +1856,27 @@ class Handler(BaseHTTPRequestHandler):
                 payload.get("session"),
             )
             result["classes"] = CLASSES
+            result.update(active_payload())
+            result.update(gate_payload())
             return self.send_json(result)
         except Exception as exc:
             return self.send_json({"ok": False, "error": str(exc)}, 400)
 
     def _handle_live_config(self) -> None:
-        """Update step / threshold / gravity mode without clearing data."""
+        """Update live settings and optionally the activity thresholds.
+
+        Body fields:
+            step_sec, threshold, gravity_by: existing display settings.
+            active: full activity-threshold dict, applied immediately.
+            active_reset: true restores ``active_thresholds.default.json``.
+            gate: full start/end gate dict, applied immediately (the detector
+                is rebuilt, so an in-progress gesture is discarded).
+            gate_reset: true restores ``gate_thresholds.default.json`` and
+                turns both switches back on.
+            gate_enabled / window_enabled: mode switches, applied immediately.
+            persist: true also writes the matching file under ``config/`` so the
+                values survive a restart; otherwise the change is temporary.
+        """
         try:
             payload = self.read_json_body()
             result = LIVE.configure(
@@ -919,6 +1884,49 @@ class Handler(BaseHTTPRequestHandler):
                 payload.get("threshold"),
                 payload.get("gravity_by"),
             )
+            result["classes"] = CLASSES
+            result.update(active_payload())
+            if "active" in payload or payload.get("active_reset"):
+                if payload.get("active_reset"):
+                    values = ensure_active_default_backup()
+                else:
+                    values = sanitize_active(payload.get("active"))
+                if payload.get("persist"):
+                    values = save_active(values)
+                LIVE.set_active_cfg(values)
+                result["persisted"] = bool(payload.get("persist"))
+            if any(
+                key in payload
+                for key in ("gate", "gate_reset", "gate_enabled", "window_enabled")
+            ):
+                if payload.get("gate_reset"):
+                    gate_values = ensure_gate_default_backup()
+                    gate_enabled = True
+                    window_enabled = True
+                else:
+                    gate_values = (
+                        sanitize_gate(payload.get("gate"))
+                        if "gate" in payload
+                        else dict(LIVE.gate_values)
+                    )
+                    gate_enabled = _as_bool(
+                        payload.get("gate_enabled", LIVE.gate_enabled),
+                        "gate_enabled",
+                    )
+                    window_enabled = _as_bool(
+                        payload.get("window_enabled", LIVE.window_enabled),
+                        "window_enabled",
+                    )
+                if payload.get("persist"):
+                    gate_values = save_gate(
+                        gate_values, gate_enabled, window_enabled
+                    )
+                LIVE.set_gate_config(gate_values, gate_enabled, window_enabled)
+                result.update(LIVE.status())
+                result["classes"] = CLASSES
+                result["gate_persisted"] = bool(payload.get("persist"))
+            result.update(active_payload())
+            result.update(gate_payload())
             return self.send_json(result)
         except Exception as exc:
             return self.send_json({"ok": False, "error": str(exc)}, 400)

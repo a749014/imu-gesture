@@ -1,0 +1,12 @@
+{
+  "note": "初始阈值备份；页面“恢复初始值”读取此文件，请勿随意删除。",
+  "active": {
+    "acc_thr_g": 0.02,
+    "gyro_thr_dps": 3.0,
+    "rel_frac": 0.15,
+    "close_sec": 0.05,
+    "min_samples": 8,
+    "pre_sec": 0.2,
+    "post_sec": 0.2
+  }
+}

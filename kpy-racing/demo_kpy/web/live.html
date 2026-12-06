@@ -15,7 +15,7 @@
       <span class="divider"></span>
       <span id="srvText" class="mono">模型服务 —</span>
       <span class="divider"></span>
-      <label>识别模型 <select id="raceModel"><option value="kpy">KPY · ResNet-1D</option></select></label><button id="connectBtn" class="primary" type="button">连接设备</button>
+      <label>识别模型 <select id="raceModel"><option value="kpy">kpy_ResNet-1D</option></select></label><button id="connectBtn" class="primary" type="button">连接设备</button>
     </div>
   </header>
 
@@ -30,7 +30,7 @@
           <div class="card-head">
             <div>
               <h2>夜间试车场</h2>
-              <p id="resultHint" class="muted small">连接设备后，填满 2 秒窗口开始识别。</p>
+              <p id="resultHint" class="muted small">连接设备后，等待手指落桌；完成桌面动作并抬指后，系统才会进行分类。</p>
             </div>
             <span id="winBadge" class="pill">等待窗口</span>
           </div>
@@ -53,9 +53,9 @@
 
           </div><div class="stats-grid">
             <div class="stat"><span>实测采样率</span><strong id="fsStat">—</strong></div>
-            <div class="stat"><span>窗口步长</span><strong id="stepStat">0.5 s</strong></div>
+            <div class="stat"><span>分类窗口</span><strong id="stepStat">2.00 s</strong></div>
             <div class="stat"><span>单窗推理</span><strong id="latStat">—</strong></div>
-            <div class="stat"><span>已识别窗口</span><strong id="winStat">0</strong></div>
+            <div class="stat"><span id="winLabel">已完成手势</span><strong id="winStat">0</strong></div>
           </div>
 
           <details><summary>窗口记录</summary><div class="log-head">
@@ -63,7 +63,7 @@
             <button id="clearLog" class="link-button" type="button">清空记录</button>
           </div>
           <div id="logList" class="live-log">
-            <div class="log-empty">每个 2 秒窗口都会生成一条记录。</div>
+            <div class="log-empty">每次完成“落桌—动作—抬指”流程后生成一条记录。</div>
           </div></details>
         </section>
 
@@ -99,7 +99,7 @@
           </div>
           <p id="bleModeNote" class="config-note" hidden>
             当前浏览器不支持 Web Bluetooth，已自动切换到服务端蓝牙组件 <b>BWT901BLE5.0_python_sdk</b>（Python + bleak）。
-            服务端直接解析 0x55 0x61 数据帧并送入同一套特征与模型链路；按默认 ±16 g / ±2000 °/s 量程解析。
+            服务端直接解析 0x55 0x61 数据帧，先经过手指落桌 / 抬指门控，再送入特征与模型链路；按默认 ±16 g / ±2000 °/s 量程解析。
           </p>
 
           <div class="live-controls">
@@ -112,7 +112,7 @@
           </div>
 
           <div class="config-grid">
-            <label>窗口平移步长（秒）
+            <label hidden>旧版窗口平移步长（秒）
               <input id="stepInput" type="number" min="0.1" max="1.5" step="0.1" value="0.5" />
             </label>
             <label>置信度阈值
@@ -148,6 +148,106 @@
               </select>
             </label>
           </div>
+
+          <div class="card-head" style="margin-top:14px">
+            <div>
+              <h2>活动段阈值（起止检测）</h2>
+              <p class="muted">对应 live_features 的活动掩码阈值；起止标志前后各保留一段上下文（默认各 0.2 s）。临时应用只影响当前进程，永久保存写入 config/active_thresholds.json。</p>
+            </div>
+          </div>
+          <div class="config-grid">
+            <label>加速度阈值（g）
+              <input id="actAccThr" type="number" min="0.001" max="1" step="0.005" value="0.02" />
+            </label>
+            <label>角速度阈值（°/s）
+              <input id="actGyroThr" type="number" min="0.1" max="500" step="0.5" value="3" />
+            </label>
+            <label>相对比例 rel_frac
+              <input id="actRelFrac" type="number" min="0.01" max="1" step="0.01" value="0.15" />
+            </label>
+            <label>闭运算时长（秒）
+              <input id="actCloseSec" type="number" min="0" max="0.5" step="0.01" value="0.05" />
+            </label>
+            <label>最少活动样本
+              <input id="actMinSamples" type="number" min="1" max="400" step="1" value="8" />
+            </label>
+            <label>起始前导时长（秒）
+              <input id="actPreSec" type="number" min="0" max="1" step="0.05" value="0.2" />
+            </label>
+            <label>结束后续时长（秒）
+              <input id="actPostSec" type="number" min="0" max="1" step="0.05" value="0.2" />
+            </label>
+          </div>
+          <div class="live-controls">
+            <button id="actApplyBtn" class="secondary" type="button">临时应用</button>
+            <button id="actSaveBtn" class="secondary" type="button">永久保存</button>
+            <button id="actResetBtn" class="secondary danger" type="button">恢复初始值</button>
+          </div>
+          <p class="config-note" id="activeNote">正在读取阈值…</p>
+
+          <div class="card-head" style="margin-top:14px">
+            <div>
+              <h2>起止门控阈值</h2>
+              <p class="muted">决定“何时算一次完整手势”的落桌 / 抬指判定。临时应用只影响当前进程，永久保存写入 config/gate_thresholds.json。</p>
+            </div>
+          </div>
+          <div class="config-grid">
+            <label><input id="gateEnabled" type="checkbox" checked /> 启用起止门控</label>
+            <label><input id="windowEnabled" type="checkbox" checked /> 截取起止窗口（关闭则用固定 2 s 窗口）</label>
+          </div>
+          <div class="config-grid">
+            <label>落桌峰值下限（g）
+              <input id="gatePeak" type="number" min="0.1" max="10" step="0.1" value="1.5" />
+            </label>
+            <label>冲击半高宽上限（s）
+              <input id="gateWidth" type="number" min="0.005" max="0.2" step="0.005" value="0.04" />
+            </label>
+            <label>竖直冲击占比下限
+              <input id="gateVertical" type="number" min="0" max="1" step="0.05" value="0.55" />
+            </label>
+            <label>高频能量占比下限
+              <input id="gateHf" type="number" min="0" max="1" step="0.01" value="0.10" />
+            </label>
+            <label>冲击后安静比例上限
+              <input id="gatePostQuiet" type="number" min="0" max="1" step="0.05" value="0.60" />
+            </label>
+            <label>起始持续确认（s）
+              <input id="gatePersist" type="number" min="0.05" max="1" step="0.05" value="0.20" />
+            </label>
+            <label>持续活动占比下限
+              <input id="gateMinPersist" type="number" min="0" max="1" step="0.05" value="0.35" />
+            </label>
+            <label>起始分数阈值
+              <input id="gateScore" type="number" min="0" max="1" step="0.05" value="0.35" />
+            </label>
+            <label>结束静息确认（s）
+              <input id="gateEndConfirm" type="number" min="0.05" max="1.5" step="0.05" value="0.30" />
+            </label>
+            <label>抬指前竖直方差上限
+              <input id="gateLiftVar" type="number" min="0" max="50" step="0.5" value="3" />
+            </label>
+            <label>抬指起始速度上限
+              <input id="gateLiftSpeed" type="number" min="0" max="1" step="0.01" value="0.08" />
+            </label>
+            <label>抬指后位移下限（cm）
+              <input id="gateLiftDisp" type="number" min="0" max="5" step="0.1" value="0.3" />
+            </label>
+            <label>迟发动作合并窗（s）
+              <input id="gateMerge" type="number" min="0" max="3" step="0.1" value="1.1" />
+            </label>
+            <label>最短手势（s）
+              <input id="gateMinGesture" type="number" min="0.02" max="1" step="0.01" value="0.12" />
+            </label>
+            <label>最长手势（s）
+              <input id="gateMaxGesture" type="number" min="0.5" max="5" step="0.1" value="2.2" />
+            </label>
+          </div>
+          <div class="live-controls">
+            <button id="gateApplyBtn" class="secondary" type="button">临时应用</button>
+            <button id="gateSaveBtn" class="secondary" type="button">永久保存</button>
+            <button id="gateResetBtn" class="secondary danger" type="button">恢复初始值</button>
+          </div>
+          <p class="config-note" id="gateNote">正在读取门控阈值…</p>
           <p class="config-note">
             模型输入固定为 <b>400 点</b>；服务端会把蓝牙批次重采样到 <b>200 Hz</b>，再按设定的步长生成窗口。
             量程必须与传感器实际设置一致（WT9011DCL-BT50 默认 ±16 g / ±2000 °/s）。
@@ -165,7 +265,12 @@
             <dt>已收帧 / 样本</dt><dd id="frameInfo">0 / 0</dd>
             <dt>实测速率</dt><dd id="rateInfo">—</dd>
             <dt>缓冲时长</dt><dd id="bufInfo">—</dd>
-            <dt>下一个窗口</dt><dd id="nextInfo">—</dd>
+            <dt>下一次识别</dt><dd id="nextInfo">—</dd>
+            <dt>门控状态</dt><dd id="gateInfo">等待手指落桌</dd>
+            <dt>待处理手势</dt><dd id="pendingGestureInfo">0</dd>
+            <dt>拒绝的落桌候选</dt><dd id="gateRejectedInfo">0</dd>
+            <dt>拒绝的抬指候选</dt><dd id="liftRejectedInfo">0</dd>
+            <dt>无效手势</dt><dd id="invalidGestureInfo">0</dd>
             <dt>去重力方式</dt><dd id="gravInfo">—</dd>
             <dt>窗口活动段</dt><dd id="activeInfo">—</dd>
             <dt>窗口加速度峰值</dt><dd id="accInfo">—</dd>
@@ -184,7 +289,7 @@
             <li>用 Chrome 或 Edge 打开本页（地址必须是 <b>127.0.0.1</b> 或 <b>localhost</b>）。浏览器不支持 Web Bluetooth 时会自动改用服务端蓝牙组件。</li>
             <li>点击“连接”，在弹窗中选择 <b>WT9011DCL-BT50</b>（服务端模式则自动扫描名称含 <b>WT</b> 的设备）。</li>
             <li>连接后程序会自动发送 200 Hz 指令；可再点“保存设置”，必要时给传感器断电重启。</li>
-            <li>保持设备静止约 1 秒后做手势；每 0.5 秒输出一个窗口结果。</li>
+            <li>保持设备静止约 1 秒；将手指落到桌面，保持接触完成动作，最后抬起手指。程序确认完整流程后才会输出一次分类。</li>
           </ol>
           <p class="muted tiny">
             姿态角来自设备内部融合的 Roll / Pitch / Yaw；若只收到加速度和角速度帧，服务端会退回低通重力估计，并在诊断面板标记。
@@ -210,12 +315,12 @@
 
     <footer class="footer">
       <span>惯感知意 · WT9011DCL-BT50 实时识别</span>
-      <span>窗口 2 s · 采样 200 Hz · 步长可配置</span>
+      <span>手指落桌 → 桌面动作 → 抬指 · 完整手势触发一次识别</span>
     </footer>
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="race.js"></script><script src="live.js?v=20261205a"></script>
+  <script src="race.js"></script><script src="live.js?v=20261206g"></script>
 </body>
 </html>
 

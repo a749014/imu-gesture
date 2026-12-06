@@ -5,9 +5,9 @@
  *   stream 0x55 0x61 (20 bytes): acc xyz, gyro xyz, angle xyz (int16 LE)
  *   legacy 0x55 0x51/0x52/0x53 (11 bytes, checksum) is merged into one sample
  *
- * The browser only parses BLE frames. Windowing, 200 Hz resampling, gravity
- * removal and feature extraction all run in server.py so the live input is
- * identical to the training features.
+ * The browser only parses BLE frames. A causal finger-contact detector in
+ * server.py gates the stream; only a complete landing -> drawing -> lift cycle
+ * reaches the unchanged 2 s / 200 Hz ResNet feature and inference path.
  */
 'use strict';
 
@@ -91,6 +91,8 @@ const S = {
   step: 0.5,
   threshold: 0.55,
   gravityMode: 'auto',
+  active: null,
+  gate: null,
   configTimer: null,
   server: null,
 };
@@ -164,6 +166,8 @@ async function loadLiveConfig() {
     if (document.activeElement !== $('confInput')) $('confInput').value = S.threshold.toFixed(2);
     $('gravMode').value = S.gravityMode;
     updateStepLabels(S.step);
+    applyActivePayload(cfg);
+    applyGatePayload(cfg);
   } catch {
     /* the health check already reports a dead server */
   }
@@ -182,11 +186,36 @@ function bindControls() {
   $('pauseBtn').addEventListener('click', togglePause);
   $('stopBtn').addEventListener('click', () => stopAll(true));
   $('clearLog').addEventListener('click', () => {
-    $('logList').innerHTML = '<div class="log-empty">每个 2 秒窗口都会生成一条记录。</div>';
+    $('logList').innerHTML = '<div class="log-empty">每次完成“落桌—动作—抬指”流程后生成一条记录。</div>';
   });
   $('stepInput').addEventListener('input', scheduleConfig);
   $('confInput').addEventListener('input', scheduleConfig);
   $('gravMode').addEventListener('change', scheduleConfig);
+  $('actApplyBtn').addEventListener('click', () => {
+    pushActive(false).catch((err) => showError(`临时应用失败：${err.message}`));
+  });
+  $('actSaveBtn').addEventListener('click', () => {
+    pushActive(true).catch((err) => showError(`永久保存失败：${err.message}`));
+  });
+  $('actResetBtn').addEventListener('click', () => {
+    resetActive().catch((err) => showError(`恢复初始值失败：${err.message}`));
+  });
+  $('gateApplyBtn').addEventListener('click', () => {
+    pushGate(false).catch((err) => showError(`门控临时应用失败：${err.message}`));
+  });
+  $('gateSaveBtn').addEventListener('click', () => {
+    pushGate(true).catch((err) => showError(`门控永久保存失败：${err.message}`));
+  });
+  $('gateResetBtn').addEventListener('click', () => {
+    resetGate().catch((err) => showError(`门控恢复失败：${err.message}`));
+  });
+  $('gateEnabled').addEventListener('change', () => {
+    syncGateToggles();
+    pushGate(false).catch((err) => showError(`切换门控失败：${err.message}`));
+  });
+  $('windowEnabled').addEventListener('change', () => {
+    pushGate(false).catch((err) => showError(`切换窗口失败：${err.message}`));
+  });
   $('outRate').addEventListener('change', () => {
     S.rate = Number($('outRate').value) === 10 ? 200 : 100;
     diagNote(`速率下拉框已切换为 ${S.rate} Hz，点“设为 ${S.rate} Hz”写入设备。`);
@@ -203,6 +232,179 @@ function updateStepLabels(step) {
   const text = `${Number(step).toFixed(2)} s`;
   $('heroStep').textContent = text;
   $('stepStat').textContent = text;
+}
+
+/* --------------------- activity (start/end) thresholds --------------------- */
+function fillActiveInputs(active) {
+  if (!active) return;
+  const set = (id, value, digits) => {
+    if (document.activeElement !== $(id)) $(id).value = Number(value).toFixed(digits);
+  };
+  set('actAccThr', active.acc_thr_g, 3);
+  set('actGyroThr', active.gyro_thr_dps, 1);
+  set('actRelFrac', active.rel_frac, 2);
+  set('actCloseSec', active.close_sec, 2);
+  if (document.activeElement !== $('actMinSamples')) $('actMinSamples').value = String(active.min_samples);
+  set('actPreSec', active.pre_sec, 2);
+  set('actPostSec', active.post_sec, 2);
+}
+
+function readActiveInputs() {
+  const values = {
+    acc_thr_g: Number($('actAccThr').value),
+    gyro_thr_dps: Number($('actGyroThr').value),
+    rel_frac: Number($('actRelFrac').value),
+    close_sec: Number($('actCloseSec').value),
+    min_samples: Number($('actMinSamples').value),
+    pre_sec: Number($('actPreSec').value),
+    post_sec: Number($('actPostSec').value),
+  };
+  for (const [key, value] of Object.entries(values)) {
+    if (!Number.isFinite(value)) throw new Error(`阈值 ${key} 不是有效数字`);
+  }
+  return values;
+}
+
+function describeActive(active) {
+  if (!active) return '—';
+  return `acc ${Number(active.acc_thr_g).toFixed(3)} g · gyro ${Number(active.gyro_thr_dps).toFixed(1)} °/s · rel ${Number(active.rel_frac).toFixed(2)} · close ${Number(active.close_sec).toFixed(2)} s · min ${active.min_samples} · pre ${Number(active.pre_sec).toFixed(2)} s · post ${Number(active.post_sec).toFixed(2)} s`;
+}
+
+function applyActivePayload(res) {
+  if (!res) return;
+  if (res.active) {
+    S.active = res.active;
+    fillActiveInputs(res.active);
+  }
+  const note = $('activeNote');
+  if (!note) return;
+  const saved = res.active_saved;
+  const parts = [`生效：${describeActive(res.active)}`];
+  if (saved && JSON.stringify(saved) === JSON.stringify(res.active)) {
+    parts.push('已永久保存');
+  } else if (saved) {
+    parts.push(`已保存值：${describeActive(saved)}`);
+    parts.push('当前为临时值');
+  } else {
+    parts.push('尚未永久保存（重启后回到初始值）');
+  }
+  parts.push(`文件：${res.active_path || 'config/active_thresholds.json'}`);
+  note.textContent = parts.join('；');
+}
+
+async function pushActive(persist) {
+  const res = await postJSON('/api/live/config', { active: readActiveInputs(), persist });
+  if (!res.ok) throw new Error(res.error || '阈值更新失败');
+  applyActivePayload(res);
+  toast(persist ? '活动段阈值已永久保存' : '活动段阈值已临时应用');
+}
+
+async function resetActive() {
+  const res = await postJSON('/api/live/config', { active_reset: true, persist: true });
+  if (!res.ok) throw new Error(res.error || '恢复初始值失败');
+  applyActivePayload(res);
+  toast('已恢复初始阈值并保存');
+}
+
+/* ----------------------- start/end gate thresholds ----------------------- */
+const GATE_FIELDS = {
+  gatePeak: ['impact_peak_min_g', 2],
+  gateWidth: ['impact_width_max_sec', 3],
+  gateVertical: ['impact_vertical_ratio_min', 2],
+  gateHf: ['impact_hf_ratio_min', 2],
+  gatePostQuiet: ['impact_post_quiet_frac', 2],
+  gatePersist: ['persist_sec', 2],
+  gateMinPersist: ['min_persist_frac', 2],
+  gateScore: ['start_score_thr', 2],
+  gateEndConfirm: ['end_confirm_sec', 2],
+  gateLiftVar: ['lift_pre_vertical_var_max', 1],
+  gateLiftSpeed: ['lift_start_speed_max', 2],
+  gateLiftDisp: ['lift_min_displacement_cm', 1],
+  gateMerge: ['merge_window_sec', 2],
+  gateMinGesture: ['min_gesture_sec', 2],
+  gateMaxGesture: ['max_gesture_sec', 2],
+};
+
+function fillGateInputs(gate) {
+  if (!gate) return;
+  for (const [id, [key, digits]] of Object.entries(GATE_FIELDS)) {
+    if (document.activeElement !== $(id) && gate[key] != null) {
+      $(id).value = Number(gate[key]).toFixed(digits);
+    }
+  }
+}
+
+function syncGateToggles() {
+  const gateOn = $('gateEnabled').checked;
+  $('windowEnabled').disabled = !gateOn;
+}
+
+function readGateInputs() {
+  const values = {};
+  for (const [id, [key]] of Object.entries(GATE_FIELDS)) {
+    const value = Number($(id).value);
+    if (!Number.isFinite(value)) throw new Error(`门控参数 ${key} 不是有效数字`);
+    values[key] = value;
+  }
+  if (values.min_gesture_sec >= values.max_gesture_sec) {
+    throw new Error('最短手势必须小于最长手势');
+  }
+  return values;
+}
+
+function describeGate(gate) {
+  if (!gate) return '—';
+  return `落桌 ${Number(gate.impact_peak_min_g).toFixed(2)} g · 半高宽 ${(Number(gate.impact_width_max_sec) * 1000).toFixed(0)} ms · 持续 ${Number(gate.persist_sec).toFixed(2)} s · 静息 ${Number(gate.end_confirm_sec).toFixed(2)} s · 合并 ${Number(gate.merge_window_sec).toFixed(2)} s`;
+}
+
+function applyGatePayload(res) {
+  if (!res) return;
+  if (res.gate) {
+    S.gate = res.gate;
+    fillGateInputs(res.gate);
+  }
+  if (res.gate_enabled != null) $('gateEnabled').checked = Boolean(res.gate_enabled);
+  if (res.window_enabled != null) $('windowEnabled').checked = Boolean(res.window_enabled);
+  syncGateToggles();
+  const note = $('gateNote');
+  if (!note) return;
+  const mode = res.gate_enabled
+    ? (res.window_enabled ? '门控开启 · 截取起止窗口' : '门控开启 · 固定 2 s 窗口分类')
+    : '门控关闭 · 固定滑窗识别';
+  const saved = res.gate_saved;
+  const flagsMatch =
+    res.gate_saved_enabled === res.gate_enabled &&
+    res.gate_saved_window_enabled === res.window_enabled;
+  const parts = [mode, `生效：${describeGate(res.gate)}`];
+  if (saved && flagsMatch && JSON.stringify(saved) === JSON.stringify(res.gate)) {
+    parts.push('已永久保存');
+  } else if (saved) {
+    parts.push(`已保存值：${describeGate(saved)}`);
+    parts.push('当前为临时值');
+  } else {
+    parts.push('尚未永久保存（重启后回到初始值）');
+  }
+  parts.push(`文件：${res.gate_path || 'config/gate_thresholds.json'}`);
+  note.textContent = parts.join('；');
+}
+
+async function pushGate(persist) {
+  const res = await postJSON('/api/live/config', {
+    gate: readGateInputs(),
+    gate_enabled: $('gateEnabled').checked,
+    window_enabled: $('windowEnabled').checked,
+    persist,
+  });
+  if (!res.ok) throw new Error(res.error || '门控更新失败');
+  applyGatePayload(res);
+  toast(persist ? '起止门控设置已永久保存' : '起止门控设置已临时应用');
+}
+
+async function resetGate() {
+  const res = await postJSON('/api/live/config', { gate_reset: true, persist: true });
+  if (!res.ok) throw new Error(res.error || '恢复门控初始值失败');
+  applyGatePayload(res);
+  toast('已恢复门控初始阈值并保存');
 }
 
 function scheduleConfig() {
@@ -349,7 +551,7 @@ async function connectWebBLE() {
     } else {
       diagNote('设备没有可写特征，无法下发速率指令；请用维特 App 预先设为 200 Hz。');
     }
-    toast('蓝牙已连接，正在等待 2 秒窗口…');
+    toast('蓝牙已连接，等待手指落桌并完成一次手势…');
   } catch (err) {
     S.running = false;
     S.paused = false;
@@ -514,7 +716,7 @@ function applyServerPoll(data) {
 
   if (srv.connected && !wasConnected) {
     clearError();
-    toast('服务端蓝牙已连接，正在等待 2 秒窗口…');
+    toast('服务端蓝牙已连接，等待手指落桌并完成一次手势…');
     diagNote(`已连接 ${srv.name || srv.address || 'WT 设备'}（服务端 SDK 解析 0x55 0x61）。`);
   }
   if (!srv.connected && wasConnected) {
@@ -905,8 +1107,8 @@ async function resetServer() { race.reset();
   S.nWindows = 0;
   S.lastDetection = null;
   $('winStat').textContent = '0';
-  $('winBadge').textContent = '等待窗口';
-  $('resultHint').textContent = '正在填充 2 秒窗口…';
+  $('winBadge').textContent = '等待手指落桌';
+  $('resultHint').textContent = res.gate_message || '等待手指落桌；完整手势结束后才会分类。';
 }
 
 async function pollStatus() {
@@ -932,9 +1134,15 @@ function render(res) {
 }
 
 function updateServerStats(res) {
-  if (typeof res.windows === 'number') {
-    S.nWindows = res.windows;
-    $('winStat').textContent = String(res.windows);
+  const sliding = res.gate_enabled === false;
+  if ($('winLabel')) {
+    $('winLabel').textContent = sliding ? '已识别窗口' : '已完成手势';
+  }
+  const completed = Number(
+    sliding ? (res.windows ?? 0) : (res.gesture_count ?? res.windows ?? S.nWindows));
+  if (Number.isFinite(completed)) {
+    S.nWindows = completed;
+    $('winStat').textContent = String(completed);
   }
   const rate = res.measured_rate != null ? res.measured_rate : S.rateEst;
   $('fsStat').textContent = rate == null ? '—' : `${Number(rate).toFixed(1)} Hz`;
@@ -943,17 +1151,36 @@ function updateServerStats(res) {
       ? `本地估计 ${S.rateEst.toFixed(1)} Hz`
       : `${Number(rate).toFixed(1)} Hz（本地 ${S.rateEst.toFixed(1)}）`;
   $('rateInfo').style.color = rate != null && Number(rate) < 150 ? 'var(--warn)' : '';
-  $('stepStat').textContent = `${Number(res.config?.step_sec ?? res.step_sec ?? S.step).toFixed(2)} s`;
+  $('stepStat').textContent = `${Number(res.config?.window_sec ?? 2).toFixed(2)} s`;
   $('bufInfo').textContent =
     res.buffered_seconds != null ? `${Number(res.buffered_seconds).toFixed(2)} s` : '—';
   $('nextInfo').textContent =
     res.next_window_in_ms != null ? `${Math.round(Number(res.next_window_in_ms))} ms` : '—';
-  if (res.windows > 0) {
-    $('winBadge').textContent = `已识别 ${res.windows} 个窗口`;
+
+  const gateLabels = {
+    waiting_contact: '等待手指落桌',
+    confirming_start: '确认接触中',
+    active: '动作进行中',
+    settling: '抬指已确认 · 等待分类',
+    gate_only: '门控开启 · 固定窗口',
+    disabled: '门控已关闭',
+  };
+  if (res.gate_state) {
+    const gateLabel = gateLabels[res.gate_state] || res.gate_state;
+    $('gateInfo').textContent = gateLabel;
+    $('pendingGestureInfo').textContent = String(res.pending_gestures ?? 0);
+    $('gateRejectedInfo').textContent = String(res.rejected_impacts ?? 0);
+    $('liftRejectedInfo').textContent = String(res.rejected_lifts ?? 0);
+    $('invalidGestureInfo').textContent = String(res.gate_rejected ?? 0);
+    $('resultHint').textContent = res.gate_message || gateLabel;
+    $('winBadge').textContent = gateLabel;
+    $('winBadge').className =
+      res.gate_state === 'active' || res.gate_state === 'settling'
+        ? 'pill pill-live'
+        : 'pill';
+  } else if (res.windows > 0) {
+    $('winBadge').textContent = `已完成 ${res.windows} 个手势`;
     $('winBadge').className = 'pill pill-live';
-  } else if ((res.buffered_seconds || 0) > 0.2) {
-    $('winBadge').textContent = `填充中 ${Number(res.buffered_seconds).toFixed(1)} / 2.0 s`;
-    $('winBadge').className = 'pill';
   }
   if (res.last) {
     $('latStat').textContent = `${Number(res.last.latency_ms).toFixed(1)} ms`;
@@ -973,13 +1200,22 @@ function showDetection(det) { race.detect(det);
     cls.classList.add('idle');
   }
   const coverage = Number(det.samples_in_window || 0);
+  const gestureStart = Number(det.gesture_start_s ?? det.window_start_s);
+  const gestureEnd = Number(det.gesture_end_s ?? det.window_end_s);
+  const gestureDuration = Number(det.gesture_duration_s ?? det.active_duration_s ?? 0);
   meta.textContent =
-    `置信度 ${(100*det.confidence).toFixed(1)}% · MovementId ${det.predicted_MovementId} · 窗口 ${det.window_start_s.toFixed(2)}–${det.window_end_s.toFixed(2)} s · ` +
-    `覆盖 ${coverage} 个原始样本 · 推理 ${Number(det.latency_ms).toFixed(1)} ms`;
+    `置信度 ${(100*det.confidence).toFixed(1)}% · MovementId ${det.predicted_MovementId} · ` +
+    `完整手势 ${gestureStart.toFixed(2)}–${gestureEnd.toFixed(2)} s · ` +
+    `分类窗口 ${det.window_start_s.toFixed(2)}–${det.window_end_s.toFixed(2)} s · ` +
+    `覆盖 ${coverage} 个样本 · 推理 ${Number(det.latency_ms).toFixed(1)} ms`;
   $('resultHint').textContent =
-    `最新窗口结束于 ${det.window_end_s.toFixed(2)} s；活动段 ${Number(det.active_duration_s).toFixed(2)} s。`;
+    det.sliding_window
+      ? `滑窗识别：${gestureStart.toFixed(2)}–${gestureEnd.toFixed(2)} s，动作时长 ${gestureDuration.toFixed(2)} s。`
+      : `第 ${det.gesture_index || S.nWindows} 次完整手势已通过落桌和抬指检测，动作时长 ${gestureDuration.toFixed(2)} s。`;
   $('latStat').textContent = `${Number(det.latency_ms).toFixed(1)} ms`;
-  $('winBadge').textContent = `已识别 ${S.nWindows} 个窗口`;
+  $('winBadge').textContent = det.sliding_window
+    ? `已识别窗口 ${S.nWindows}`
+    : `已完成手势 ${S.nWindows}`;
   $('winBadge').className = 'pill pill-live';
 
   $('top3').innerHTML = (det.top3 || [])
@@ -1007,11 +1243,12 @@ function addLogRow(det) {
   row.className = 'live-log-row';
   const clock = new Date().toLocaleTimeString('zh-CN', { hour12: false });
   const low = det.is_gesture ? '' : 'low';
+  const className = gestureNames[det.predicted_MovementId] || `MovementId ${det.predicted_MovementId}`;
   row.innerHTML = `
     <span class="tm">${clock}</span>
-    <span class="cl ${low}">${det.is_gesture ? 'MovementId ' + det.predicted_MovementId : '无明显手势（top1 ' + det.predicted_MovementId + '）'}</span>
-    <span class="cf">${(det.confidence * 100).toFixed(1)}%</span>
-    <span class="gr">${det.gravity_by === 'angle' ? 'angle' : 'lowpass'}</span>`;
+    <span class="cl ${low}">${det.is_gesture ? className : '动作不明确（top1 ' + className + '）'}</span>
+    <span class="cf">${(det.confidence * 100).toFixed(1)}% · ${Number(det.gesture_duration_s || 0).toFixed(2)}s</span>
+    <span class="gr">${det.sliding_window ? '固定滑窗' : '落桌 + 抬指通过'}</span>`;
   box.prepend(row);
   while (box.children.length > 80) box.removeChild(box.lastChild);
 }
@@ -1090,16 +1327,15 @@ function setButtons() {
 
 /* ------------------------------ waveform ------------------------------ */
 function gravityBody(angle) {
+  // Keep the simulator's gravity projection identical to the server-side
+  // rpy_to_rotation() used by live_features.py and gesture_detector.py.
   const r = angle[0] * DEG2RAD;
   const p = angle[1] * DEG2RAD;
-  const y = angle[2] * DEG2RAD;
   const cr = Math.cos(r);
   const sr = Math.sin(r);
   const cp = Math.cos(p);
   const sp = Math.sin(p);
-  const cy = Math.cos(y);
-  const sy = Math.sin(y);
-  return [cy * sp * cr + sy * sr, sy * sp * cr - cy * sr, cp * cr];
+  return [-sp, cp * sr, cp * cr];
 }
 
 function linearAcc(sample) {
@@ -1186,7 +1422,7 @@ function drawTelemetry(gyroChart) {
       : '低通'
     : S.mode === 'sim'
       ? '仿真姿态角'
-      : '等待窗口';
+      : '等待手指落桌';
   $('waveMeta').textContent =
     `线性加速度 ±${accScale.toFixed(1)} g（实线）· 角速度 ±${gyroScale.toFixed(0)} °/s（虚线）· ` +
     `去重力：${grav} · 本地估计 ${S.rateEst.toFixed(1)} Hz`;
@@ -1274,12 +1510,12 @@ async function startSimulation() {
     setButtons();
     updateStatus();
     renderDiag(
-      ['模拟模式：生成 200 Hz 的加速度 / 角速度 / 姿态角。', '数据走与蓝牙完全相同的推送与特征链路。'],
-      '无需硬件即可验证实时识别'
+      ['模拟模式：每 3 秒模拟一次落桌冲击、持续动作和抬指。', '只有完整通过起止门控后才会送入 ResNet 分类。'],
+      '无需硬件即可验证手指起止门控'
     );
     S.simTimer = setInterval(simTick, 20);
     pushLoop();
-    toast('模拟数据已启动，等待 2 秒窗口…');
+    toast('模拟数据已启动，等待模拟手势完成落桌和抬指…');
   } catch (err) {
     showError(`启动模拟失败：${err.message}`);
     S.running = false;
@@ -1295,19 +1531,25 @@ function simTick() {
     const t = S.simTime;
     S.simTime += dt;
     const phase = t % 3.0;
-    const env = phase < 1.2 ? Math.sin((Math.PI * phase) / 1.2) ** 2 : 0;
+    const drawing = phase >= 0.5 && phase < 1.4;
+    const u = drawing ? (phase - 0.5) / 0.9 : 0;
+    const env = drawing ? 0.35 + 0.65 * Math.sin(Math.PI * u) ** 2 : 0;
     const ang = [
-      18 * env * Math.sin(2 * Math.PI * 1.3 * t),
-      12 * env * Math.cos(2 * Math.PI * 1.0 * t),
-      24 * env * Math.sin(2 * Math.PI * 0.7 * t),
+      18 * env * Math.sin(2 * Math.PI * 1.3 * (t - 0.5)),
+      12 * env * Math.cos(2 * Math.PI * 1.0 * (t - 0.5)),
+      24 * env * Math.sin(2 * Math.PI * 0.7 * (t - 0.5)),
     ];
     const gb = gravityBody(ang);
     const noise = () => (Math.random() - 0.5) * 0.012;
     const acc = [
-      0.7 * env * Math.sin(2 * Math.PI * 1.6 * t) + gb[0] + noise(),
-      0.5 * env * Math.cos(2 * Math.PI * 1.1 * t) + gb[1] + noise(),
-      0.35 * env * Math.sin(2 * Math.PI * 0.9 * t) + gb[2] + noise(),
+      0.7 * env * Math.sin(2 * Math.PI * 1.6 * (t - 0.5)) + gb[0] + noise(),
+      0.5 * env * Math.cos(2 * Math.PI * 1.1 * (t - 0.5)) + gb[1] + noise(),
+      0.35 * env * Math.sin(2 * Math.PI * 0.9 * (t - 0.5)) + gb[2] + noise(),
     ];
+    // One sharp vertical pulse represents the finger landing on the table.
+    if (phase >= 0.5 && phase < 0.505) acc[2] += 3.0;
+    // A smaller, slower lift pulse is intentionally below the impact threshold.
+    if (phase >= 1.45 && phase < 1.50) acc[2] += 0.25;
     const prev = S.simPrevAng;
     const gyro = [
       (ang[0] - prev[0]) / dt,
@@ -1329,7 +1571,7 @@ function togglePause() {
     postJSON('/api/ble/pause', { paused: S.paused }).catch((err) =>
       showError(`暂停失败：${err.message}`)
     );
-    diagNote(S.paused ? '已暂停：服务端继续接收 BLE 数据但不推送窗口。' : '已继续：服务端恢复推送窗口。');
+    diagNote(S.paused ? '已暂停：暂不处理手势门控。' : '已继续：恢复手势门控与分类。');
     if (!S.paused) {
       S.wave = [];
       resetServer()
@@ -1342,7 +1584,7 @@ function togglePause() {
   }
   if (S.paused) {
     S.out = [];
-    diagNote('已暂停：继续接收 BLE 数据但不推送窗口。');
+    diagNote('已暂停：继续接收 BLE 数据但不处理手势门控。');
   } else {
     S.wave = [];
     resetServer()
@@ -1389,9 +1631,9 @@ async function stopAll(disconnect) { race.reset();
   S.server = null;
   setButtons();
   updateStatus();
-  $('winBadge').textContent = '等待窗口';
+  $('winBadge').textContent = '等待手指落桌';
   $('winBadge').className = 'pill';
-  $('resultHint').textContent = '连接设备后，填满 2 秒窗口开始识别。';
+  $('resultHint').textContent = '连接设备后，等待手指落桌；完成动作并抬指后识别。';
   $('curClass').textContent = '—';
   $('curClass').className = 'live-class idle';
   $('curMeta').textContent = '等待数据…';

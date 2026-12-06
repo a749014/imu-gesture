@@ -48,6 +48,10 @@ DEFAULT_CONFIG = {
         "rel_frac": 0.15,
         "close_sec": 0.05,
         "min_samples": 8,
+        # Context kept around each detected start/end marker: ``pre_sec`` is
+        # prepended before a run starts, ``post_sec`` is appended after it ends.
+        "pre_sec": 0.2,
+        "post_sec": 0.2,
     },
     "preprocess": {
         "gravity_already_removed": True,
@@ -427,7 +431,9 @@ def build_signals(a_lin, gyro, ang, fs, active_cfg, remove_bias=True):
         gyro: ``(N, 3)`` angular velocity in deg/s.
         ang: ``(N, 3)`` attitude angles in degrees.
         fs: Sampling rate in Hz.
-        active_cfg: ``CONFIG['active']`` dictionary.
+        active_cfg: ``CONFIG['active']`` dictionary; ``pre_sec``/``post_sec``
+            pad every active run with context before its start and after its
+            end.
         remove_bias: Subtract the quietest-slice gyro bias.
 
     Returns:
@@ -470,6 +476,18 @@ def build_signals(a_lin, gyro, ang, fs, active_cfg, remove_bias=True):
     active = motion & valid
     if active.sum() < active_cfg["min_samples"]:
         active = valid.copy()
+
+    # Keep a little context around the markers: extend every active run by
+    # ``pre_sec`` before its start and ``post_sec`` after its end. Offsets are
+    # clamped to the window, and overlapping paddings simply merge into one run.
+    pre_n = int(round(float(active_cfg.get("pre_sec", 0.0)) * fs))
+    post_n = int(round(float(active_cfg.get("post_sec", 0.0)) * fs))
+    if (pre_n > 0 or post_n > 0) and active.any() and not active.all():
+        padded = np.zeros_like(active)
+        for a, b in mask_segments(active):
+            padded[max(0, a - pre_n) : min(n, b + post_n)] = True
+        active = padded & valid
+
     segs = mask_segments(active)
 
     valid_segs = mask_segments(valid)
