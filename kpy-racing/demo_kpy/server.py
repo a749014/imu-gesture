@@ -495,6 +495,210 @@ def gate_payload() -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# Browser-side motion gate thresholds (applied by web/motion.js)
+# ---------------------------------------------------------------------------
+# The gate itself runs in the browser, so these values never touch the model
+# pipeline: the server only stores, validates and serves them like the other
+# two threshold groups.
+MOTION_CFG_PATH = ROOT / "config" / "motion_thresholds.json"
+MOTION_DEFAULT_PATH = ROOT / "config" / "motion_thresholds.default.json"
+
+# Inclusive numeric limits; all four values are milliseconds.
+MOTION_BOUNDS = {
+    "quiet_ms": (100.0, 2000.0),
+    "max_move_ms": (500.0, 15000.0),
+    "start_high_ms": (5.0, 200.0),
+    "min_lead_ms": (0.0, 1000.0),
+}
+
+MOTION_DEFAULTS = {
+    "quiet_ms": 350.0,
+    "max_move_ms": 5000.0,
+    "start_high_ms": 20.0,
+    "min_lead_ms": 100.0,
+}
+
+
+def sanitize_motion(values) -> dict:
+    """Validate one motion-gate threshold mapping.
+
+    Parameters:
+        values: Mapping that must contain every key of ``MOTION_BOUNDS``.
+
+    Returns:
+        New dict with finite floats inside the allowed range (milliseconds).
+
+    Raises:
+        ValueError: When a key is missing, non-numeric or out of range.
+
+    Example:
+        sanitize_motion({"quiet_ms": 350, "max_move_ms": 5000,
+                         "start_high_ms": 20, "min_lead_ms": 100})
+    """
+    if not isinstance(values, dict):
+        raise ValueError("motion 必须是 JSON 对象。")
+    clean = {}
+    for key, (lo, hi) in MOTION_BOUNDS.items():
+        if key not in values:
+            raise ValueError(f"motion 缺少字段：{key}")
+        try:
+            value = float(values[key])
+        except (TypeError, ValueError):
+            raise ValueError(f"motion.{key} 必须是数字。") from None
+        if not np.isfinite(value):
+            raise ValueError(f"motion.{key} 必须是有限数字。")
+        if not (lo <= value <= hi):
+            raise ValueError(f"motion.{key} 必须在 {lo}–{hi} 之间。")
+        clean[key] = float(value)
+    return clean
+
+
+def _read_motion_json(path: Path) -> dict | None:
+    """Read and validate one motion-threshold file, tolerating bad input.
+
+    Parameters:
+        path: JSON file holding either ``{"motion": {...}}`` or the bare dict.
+
+    Returns:
+        Sanitised threshold dict, or None when the file is absent or invalid.
+
+    Example:
+        _read_motion_json(MOTION_CFG_PATH)
+    """
+    if not path.exists():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+        block = raw.get("motion") if isinstance(raw, dict) and "motion" in raw else raw
+        if isinstance(block, dict):
+            # Older files may lack newer keys; fill them from the defaults
+            # instead of discarding the whole file.
+            known = {k: v for k, v in block.items() if k in MOTION_BOUNDS}
+            block = {**MOTION_DEFAULTS, **known}
+        return sanitize_motion(block)
+    except Exception as exc:  # a broken file must not kill the demo
+        print(f"[motion] 忽略无法解析的动作门控文件 {path}: {exc}")
+        return None
+
+
+def ensure_motion_default_backup() -> dict:
+    """Return the pristine motion-gate defaults, creating/upgrading the backup.
+
+    Returns:
+        The threshold dict stored in ``motion_thresholds.default.json``.
+
+    Example:
+        ensure_motion_default_backup()["min_lead_ms"]
+    """
+    merged = dict(MOTION_DEFAULTS)
+    if MOTION_DEFAULT_PATH.exists():
+        try:
+            raw = json.loads(MOTION_DEFAULT_PATH.read_text(encoding="utf-8-sig"))
+            block = raw.get("motion") if isinstance(raw, dict) and "motion" in raw else raw
+            if isinstance(block, dict):
+                if set(MOTION_BOUNDS).issubset(block):
+                    return sanitize_motion(block)
+                merged.update({k: v for k, v in block.items() if k in MOTION_BOUNDS})
+        except Exception as exc:
+            print(f"[motion] 重建无法解析的初始值备份 {MOTION_DEFAULT_PATH}: {exc}")
+    merged = sanitize_motion(merged)
+    _write_json_atomic(
+        MOTION_DEFAULT_PATH,
+        {
+            "note": "动作门控初始阈值备份；页面“恢复初始值”读取此文件，请勿随意删除。",
+            "motion": merged,
+        },
+    )
+    return merged
+
+
+MOTION_DEFAULTS = ensure_motion_default_backup()
+MOTION_CFG = _read_motion_json(MOTION_CFG_PATH) or dict(MOTION_DEFAULTS)
+
+
+def load_saved_motion() -> dict | None:
+    """Return the motion-gate thresholds last saved permanently, or None.
+
+    Returns:
+        Sanitised dict from ``motion_thresholds.json``, or None when absent.
+
+    Example:
+        load_saved_motion()
+    """
+    return _read_motion_json(MOTION_CFG_PATH)
+
+
+def save_motion(values) -> dict:
+    """Persist motion-gate thresholds so they survive a restart.
+
+    Parameters:
+        values: Threshold mapping validated by :func:`sanitize_motion`.
+
+    Returns:
+        The cleaned dict that was written.
+
+    Example:
+        save_motion({"quiet_ms": 350, ...})
+    """
+    clean = sanitize_motion(values)
+    _write_json_atomic(
+        MOTION_CFG_PATH,
+        {"motion": clean, "updated_at": time.strftime("%Y-%m-%d %H:%M:%S")},
+    )
+    return clean
+
+
+def motion_cfg() -> dict:
+    """Return a snapshot of the motion-gate thresholds currently in effect.
+
+    Returns:
+        New dict so callers cannot mutate the shared state.
+
+    Example:
+        motion_cfg()["quiet_ms"]
+    """
+    return dict(MOTION_CFG)
+
+
+def set_motion_cfg(values) -> dict:
+    """Replace the in-process motion-gate thresholds.
+
+    Parameters:
+        values: Threshold mapping validated by :func:`sanitize_motion`.
+
+    Returns:
+        The cleaned dict now in effect.
+
+    Example:
+        set_motion_cfg({"quiet_ms": 400, "max_move_ms": 5000,
+                        "start_high_ms": 20, "min_lead_ms": 150})
+    """
+    global MOTION_CFG
+    MOTION_CFG = sanitize_motion(values)
+    return dict(MOTION_CFG)
+
+
+def motion_payload() -> dict:
+    """Describe effective, initial and persisted motion-gate thresholds.
+
+    Returns:
+        JSON-ready dict mirroring :func:`active_payload`.
+
+    Example:
+        motion_payload()["motion"]
+    """
+    saved = load_saved_motion()
+    return {
+        "motion": motion_cfg(),
+        "motion_defaults": ensure_motion_default_backup(),
+        "motion_saved": saved,
+        "motion_persisted": saved is not None,
+        "motion_path": str(MOTION_CFG_PATH.relative_to(ROOT)),
+        "motion_default_path": str(MOTION_DEFAULT_PATH.relative_to(ROOT)),
+    }
+
+
 def predict_bundle(zip_path: Path, filename: str) -> dict:
     if not zipfile.is_zipfile(zip_path):
         raise ValueError("上传文件不是有效的 ZIP 压缩包。")
@@ -1641,12 +1845,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_json(self, payload: dict, status: int = 200) -> None:
         body = json_bytes(payload)
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # The tab was closed before the reply could be written. This is the
+            # normal path for the sendBeacon() disconnect on page unload, so a
+            # traceback here would be pure noise.
+            self.close_connection = True
 
     def send_static(self, request_path: str) -> None:
         rel = "index.html" if request_path in ("", "/") else unquote(request_path).lstrip("/")
@@ -1658,12 +1868,15 @@ class Handler(BaseHTTPRequestHandler):
         content_type = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
         if target.suffix.lower() == ".zip":
             content_type = "application/zip"
-        self.send_response(200)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
 
     def read_json_body(self, max_bytes: int = 8 * 1024 * 1024) -> dict:
         """Read and decode a JSON request body.
@@ -1728,6 +1941,7 @@ class Handler(BaseHTTPRequestHandler):
             payload["classes"] = CLASSES
             payload.update(active_payload())
             payload.update(gate_payload())
+            payload.update(motion_payload())
             return self.send_json(payload)
         if path == "/api/model_info":
             return self.send_json({
@@ -1874,6 +2088,7 @@ class Handler(BaseHTTPRequestHandler):
             result["classes"] = CLASSES
             result.update(active_payload())
             result.update(gate_payload())
+            result.update(motion_payload())
             return self.send_json(result)
         except Exception as exc:
             return self.send_json({"ok": False, "error": str(exc)}, 400)
@@ -1890,6 +2105,9 @@ class Handler(BaseHTTPRequestHandler):
             gate_reset: true restores ``gate_thresholds.default.json`` and
                 turns both switches back on.
             gate_enabled / window_enabled: mode switches, applied immediately.
+            motion: full browser motion-gate dict (milliseconds), stored as-is
+                so web/motion.js can read it back on the next page load.
+            motion_reset: true restores ``motion_thresholds.default.json``.
             persist: true also writes the matching file under ``config/`` so the
                 values survive a restart; otherwise the change is temporary.
         """
@@ -1941,8 +2159,18 @@ class Handler(BaseHTTPRequestHandler):
                 result.update(LIVE.status())
                 result["classes"] = CLASSES
                 result["gate_persisted"] = bool(payload.get("persist"))
+            if "motion" in payload or payload.get("motion_reset"):
+                if payload.get("motion_reset"):
+                    values = ensure_motion_default_backup()
+                else:
+                    values = sanitize_motion(payload.get("motion"))
+                if payload.get("persist"):
+                    values = save_motion(values)
+                set_motion_cfg(values)
+                result["motion_persisted"] = bool(payload.get("persist"))
             result.update(active_payload())
             result.update(gate_payload())
+            result.update(motion_payload())
             return self.send_json(result)
         except Exception as exc:
             return self.send_json({"ok": False, "error": str(exc)}, 400)
@@ -1995,6 +2223,39 @@ class Handler(BaseHTTPRequestHandler):
                     pass
 
 
+class QuietThreadingHTTPServer(ThreadingHTTPServer):
+    """Threaded server that ignores clients vanishing in the middle of a reply.
+
+    Closing a live tab fires ``navigator.sendBeacon('/api/ble/disconnect')`` and
+    the socket is often already gone when the JSON reply is written. Without
+    this override socketserver would print a BrokenPipeError traceback for a
+    completely expected event.
+    """
+
+    daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:
+        """Skip the traceback for connection-reset style errors only.
+
+        Parameters:
+            request: Socket of the failed request (unused).
+            client_address: ``(host, port)`` of the peer.
+
+        Returns:
+            None.
+
+        Example:
+            server.handle_error(sock, ("127.0.0.1", 50000))
+        """
+        exc = sys.exc_info()[1]
+        if isinstance(
+            exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+        ):
+            print(f"[http] 客户端 {client_address[0]} 已断开，忽略响应写入失败。")
+            return
+        super().handle_error(request, client_address)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="启动新版 ResNet-1D IMU 手势识别 Demo")
     parser.add_argument("--host", default="127.0.0.1")
@@ -2025,7 +2286,7 @@ def main() -> None:
     last_error = None
     for candidate_port in range(args.port, args.port + 11):
         try:
-            httpd = ThreadingHTTPServer((args.host, candidate_port), Handler)
+            httpd = QuietThreadingHTTPServer((args.host, candidate_port), Handler)
             break
         except OSError as exc:
             last_error = exc
@@ -2034,7 +2295,6 @@ def main() -> None:
             f"无法绑定端口 {args.port}–{args.port + 10}。"
             f"请关闭占用端口的程序后重试。原始错误：{last_error}"
         )
-    httpd.daemon_threads = True
     actual_port = httpd.server_address[1]
     url = f"http://{args.host}:{actual_port}"
     print("=" * 62)

@@ -2,7 +2,7 @@ const race = (() => {
   const names=['','向上滑 · 加速','向下滑 · 刹车','顺时针漂移 360°','逆时针漂移 360°','双击 · 氮气加速','单击 · 鸣笛','向左滑 · 左换道','向右滑 · 右换道','连续左右滑 · 绕桩'];
   const canvas=document.getElementById('track'), ctx=canvas.getContext('2d');
   const status=document.getElementById('raceStatus');
-  let frame=0, armed=true, lane=0;
+  let frame=0, lane=0;
   function box(x,y,w,h,color){ctx.fillStyle=color;ctx.fillRect(x,y,w,h);}
   function draw(id=0,p=0,path=[]){
     const a=p*2*Math.PI, pulse=Math.sin(Math.PI*p), dir=id===4?-1:1;
@@ -39,12 +39,14 @@ const race = (() => {
       if(p<1)frame=requestAnimationFrame(tick);else{frame=0;if(id===7)lane--;if(id===8)lane++;draw();}
     }frame=requestAnimationFrame(tick);
   }
-  function reset(){cancelAnimationFrame(frame);frame=0;armed=true;lane=0;draw();status.textContent='赛车待机';}
+  function reset(){cancelAnimationFrame(frame);frame=0;lane=0;if(window.motionGate)window.motionGate.reset();draw();status.textContent='赛车待机';}
   function detect(d){const id=Number(d.predicted_MovementId);
-    if(!d.is_gesture)return;
-    if(id===10){armed=true;return;}
-    if(!armed||!names[id])return;
-    armed=false;play(id);
+    if(!d.is_gesture||!names[id])return;
+    // The client-side motion gate (web/motion.js) lets exactly one window per
+    // action through and drops windows from the landing / lifting phase, so
+    // commands never fire during the start / end of a gesture.
+    if(window.motionGate&&!window.motionGate.take(d))return;
+    play(id);
   }
   names.slice(1).forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;b.onclick=()=>play(i+1,true);document.getElementById('driveButtons').append(b);});
   reset();return {detect,reset};

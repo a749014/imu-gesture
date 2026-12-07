@@ -249,6 +249,31 @@
           </div>
           <p class="config-note" id="gateNote">正在读取门控阈值…</p>
           <p class="config-note">
+            <b>动作门控（客户端）</b>：仅当同时关闭“启用起止门控”和“截取起止窗口”时生效（关闭门控后窗口截取本就不再起作用，界面会自动取消勾选）。
+            此时服务端退回逐窗识别，本页会用持续运动实时确定动作起始时间，并丢弃距起始不足提前量的检测窗口，
+            从而实时防止落桌 / 抬指阶段把命令误触发出去。四个参数单位均为毫秒，修改后立即生效。
+          </p>
+          <div class="config-grid">
+            <label>静止确认（ms）
+              <input id="mgQuiet" type="number" min="100" max="2000" step="50" value="350" />
+            </label>
+            <label>最长动作（ms）
+              <input id="mgMove" type="number" min="500" max="15000" step="100" value="5000" />
+            </label>
+            <label>起始持续（ms）
+              <input id="mgHigh" type="number" min="5" max="200" step="5" value="20" />
+            </label>
+            <label>窗口提前量（ms）
+              <input id="mgLead" type="number" min="0" max="1000" step="10" value="100" />
+            </label>
+          </div>
+          <div class="live-controls">
+            <button id="motionApplyBtn" class="secondary" type="button">临时应用</button>
+            <button id="motionSaveBtn" class="secondary" type="button">永久保存</button>
+            <button id="motionResetBtn" class="secondary danger" type="button">恢复初始值</button>
+          </div>
+          <p class="config-note" id="motionNote">正在读取动作门控阈值…</p>
+          <p class="config-note">
             模型输入固定为 <b>400 点</b>；服务端会把蓝牙批次重采样到 <b>200 Hz</b>，再按设定的步长生成窗口。
             量程必须与传感器实际设置一致（WT9011DCL-BT50 默认 ±16 g / ±2000 °/s）。
           </p>
@@ -267,6 +292,7 @@
             <dt>缓冲时长</dt><dd id="bufInfo">—</dd>
             <dt>下一次识别</dt><dd id="nextInfo">—</dd>
             <dt>门控状态</dt><dd id="gateInfo">等待手指落桌</dd>
+            <dt>动作门控</dt><dd id="motionState">动作门控未启用</dd>
             <dt>待处理手势</dt><dd id="pendingGestureInfo">0</dd>
             <dt>拒绝的落桌候选</dt><dd id="gateRejectedInfo">0</dd>
             <dt>拒绝的抬指候选</dt><dd id="liftRejectedInfo">0</dd>
@@ -320,7 +346,7 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="race.js"></script><script src="live.js?v=20261206i"></script>
+  <script src="race.js"></script><script src="motion.js?v=20261207"></script><script src="live.js?v=20261207b"></script>
 </body>
 </html>
 

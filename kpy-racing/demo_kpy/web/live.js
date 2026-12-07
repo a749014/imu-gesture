@@ -15,6 +15,37 @@ const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const DEG2RAD = Math.PI / 180;
 
+/* ---------------- client-side motion gate (web/motion.js) ---------------- */
+/**
+ * Feed one IMU sample to the browser-side motion gate.
+ *
+ * @param {number} t Sample timestamp in ms.
+ * @param {number[]} a Acceleration in g.
+ * @param {number[]} g Angular velocity in deg/s.
+ * @returns {void}
+ * @example feedMotionGate(sample.t, acc, gyro);
+ */
+function feedMotionGate(t, a, g) {
+  if (window.motionGate) window.motionGate.sample({ t, a, g });
+}
+
+/**
+ * Enable the motion gate only when the server start/end gate and window
+ * cropping are both disabled; otherwise it stays transparent.
+ *
+ * Window cropping is only meaningful while the start/end gate is running, so
+ * `gate_enabled === false` is exactly the "both off" sliding-window mode.
+ *
+ * @param {object} payload Any JSON response carrying gate_enabled/window_enabled.
+ * @returns {void}
+ * @example syncMotionGate(res);
+ */
+function syncMotionGate(payload) {
+  if (!window.motionGate || !payload) return;
+  if (payload.gate_enabled == null) return;
+  window.motionGate.setEnabled(payload.gate_enabled === false);
+}
+
 const WIT_SERVICE = '0000ffe5-0000-1000-8000-00805f9b34fb';
 const WIT_SERVICE_ALT = '0000ffe5-0000-1000-8000-00805f9a34fb';
 const WIT_NOTIFY = '0000ffe4-0000-1000-8000-00805f9b34fb';
@@ -93,6 +124,7 @@ const S = {
   gravityMode: 'auto',
   active: null,
   gate: null,
+  motion: null,
   configTimer: null,
   server: null,
 };
@@ -168,6 +200,7 @@ async function loadLiveConfig() {
     updateStepLabels(S.step);
     applyActivePayload(cfg);
     applyGatePayload(cfg);
+    applyMotionPayload(cfg);
   } catch {
     /* the health check already reports a dead server */
   }
@@ -210,12 +243,36 @@ function bindControls() {
     resetGate().catch((err) => showError(`门控恢复失败：${err.message}`));
   });
   $('gateEnabled').addEventListener('change', () => {
+    // Window cropping is inert while the gate is off, so keep both switches in
+    // the state the client-side motion gate expects (both off -> gate active).
+    $('windowEnabled').checked = $('gateEnabled').checked;
     syncGateToggles();
     pushGate(false).catch((err) => showError(`切换门控失败：${err.message}`));
   });
   $('windowEnabled').addEventListener('change', () => {
     pushGate(false).catch((err) => showError(`切换窗口失败：${err.message}`));
   });
+  // Browser-side motion gate thresholds (see web/motion.js).
+  for (const id of ['mgQuiet', 'mgMove', 'mgHigh', 'mgLead']) {
+    const input = $(id);
+    if (input) input.addEventListener('input', applyMotionConfig);
+  }
+  applyMotionConfig();
+  if ($('motionApplyBtn')) {
+    $('motionApplyBtn').addEventListener('click', () => {
+      pushMotion(false).catch((err) => showError(`动作门控临时应用失败：${err.message}`));
+    });
+  }
+  if ($('motionSaveBtn')) {
+    $('motionSaveBtn').addEventListener('click', () => {
+      pushMotion(true).catch((err) => showError(`动作门控永久保存失败：${err.message}`));
+    });
+  }
+  if ($('motionResetBtn')) {
+    $('motionResetBtn').addEventListener('click', () => {
+      resetMotion().catch((err) => showError(`动作门控恢复初始值失败：${err.message}`));
+    });
+  }
   $('outRate').addEventListener('change', () => {
     S.rate = Number($('outRate').value) === 10 ? 200 : 100;
     diagNote(`速率下拉框已切换为 ${S.rate} Hz，点“设为 ${S.rate} Hz”写入设备。`);
@@ -365,7 +422,11 @@ function applyGatePayload(res) {
   }
   if (res.gate_enabled != null) $('gateEnabled').checked = Boolean(res.gate_enabled);
   if (res.window_enabled != null) $('windowEnabled').checked = Boolean(res.window_enabled);
+  // A stored config may carry window_enabled=true with the gate disabled; the
+  // switch has no effect then, so show it off to match the real behaviour.
+  if (!$('gateEnabled').checked) $('windowEnabled').checked = false;
   syncGateToggles();
+  syncMotionGate(res);
   const note = $('gateNote');
   if (!note) return;
   const mode = res.gate_enabled
@@ -405,6 +466,139 @@ async function resetGate() {
   if (!res.ok) throw new Error(res.error || '恢复门控初始值失败');
   applyGatePayload(res);
   toast('已恢复门控初始阈值并保存');
+}
+
+/* ------------------- client-side motion gate thresholds ------------------- */
+// Panel input id -> server JSON key. The server stores the values as-is; only
+// web/motion.js consumes them, so they never reach the model pipeline.
+const MOTION_FIELDS = {
+  mgQuiet: ['quiet_ms', 350],
+  mgMove: ['max_move_ms', 5000],
+  mgHigh: ['start_high_ms', 20],
+  mgLead: ['min_lead_ms', 100],
+};
+
+/**
+ * Push the four browser-side motion gate thresholds from the panel inputs.
+ * They only affect the fixed sliding-window mode (server gate off); default
+ * values are 350 / 5000 / 20 / 100 ms.
+ *
+ * @returns {void}
+ * @example applyMotionConfig();
+ */
+function applyMotionConfig() {
+  if (!window.motionGate) return;
+  const read = (id, fallback) => {
+    const input = $(id);
+    const value = Number(input && input.value);
+    return Number.isFinite(value) && value >= 0 ? value : fallback;
+  };
+  window.motionGate.configure({
+    quietMs: read('mgQuiet', 350),
+    maxMoveMs: read('mgMove', 5000),
+    startHighMs: read('mgHigh', 20),
+    minLeadMs: read('mgLead', 100),
+  });
+}
+
+/**
+ * Write server-side motion thresholds into the panel without stealing focus.
+ *
+ * @param {object} motion Motion dict with the four millisecond keys.
+ * @returns {void}
+ * @example fillMotionInputs(res.motion);
+ */
+function fillMotionInputs(motion) {
+  if (!motion) return;
+  for (const [id, [key]] of Object.entries(MOTION_FIELDS)) {
+    const input = $(id);
+    if (!input || document.activeElement === input || motion[key] == null) continue;
+    input.value = String(Math.round(Number(motion[key])));
+  }
+}
+
+/**
+ * Read and validate the four motion thresholds from the panel.
+ *
+ * @returns {object} Dict keyed like the server JSON (``quiet_ms`` ...).
+ * @throws {Error} When an input is not a non-negative number.
+ * @example const values = readMotionInputs();
+ */
+function readMotionInputs() {
+  const values = {};
+  for (const [id, [key]] of Object.entries(MOTION_FIELDS)) {
+    const value = Number($(id).value);
+    if (!Number.isFinite(value) || value < 0) throw new Error(`动作门控参数 ${key} 不是有效数字`);
+    values[key] = value;
+  }
+  return values;
+}
+
+/**
+ * One-line human summary used by the status note under the inputs.
+ *
+ * @param {object} motion Motion dict in milliseconds.
+ * @returns {string} Readable Chinese summary.
+ * @example describeMotion(res.motion);
+ */
+function describeMotion(motion) {
+  if (!motion) return '—';
+  return `静止 ${Number(motion.quiet_ms).toFixed(0)} ms · 最长动作 ${Number(motion.max_move_ms).toFixed(0)} ms · 起始持续 ${Number(motion.start_high_ms).toFixed(0)} ms · 提前量 ${Number(motion.min_lead_ms).toFixed(0)} ms`;
+}
+
+/**
+ * Apply a config response: update state, inputs, the live gate and the note.
+ *
+ * @param {object} res Response carrying ``motion``/``motion_saved`` fields.
+ * @returns {void}
+ * @example applyMotionPayload(cfg);
+ */
+function applyMotionPayload(res) {
+  if (!res || !res.motion) return;
+  S.motion = res.motion;
+  fillMotionInputs(res.motion);
+  applyMotionConfig();
+  const note = $('motionNote');
+  if (!note) return;
+  const parts = [`生效：${describeMotion(res.motion)}`];
+  if (res.motion_saved && JSON.stringify(res.motion_saved) === JSON.stringify(res.motion)) {
+    parts.push('已永久保存');
+  } else if (res.motion_saved) {
+    parts.push(`已保存值：${describeMotion(res.motion_saved)}`);
+    parts.push('当前为临时值');
+  } else {
+    parts.push('尚未永久保存（重启后回到初始值）');
+  }
+  parts.push(`文件：${res.motion_path || 'config/motion_thresholds.json'}`);
+  note.textContent = parts.join('；');
+}
+
+/**
+ * Send the panel values to the server, optionally writing the JSON file.
+ *
+ * @param {boolean} persist True for a permanent save, false for temporary.
+ * @returns {Promise<void>} Resolves after the response is applied.
+ * @example await pushMotion(true);
+ */
+async function pushMotion(persist) {
+  const res = await postJSON('/api/live/config', { motion: readMotionInputs(), persist });
+  if (!res.ok) throw new Error(res.error || '动作门控更新失败');
+  applyMotionPayload(res);
+  toast(persist ? '动作门控阈值已永久保存' : '动作门控阈值已临时应用');
+}
+
+/**
+ * Restore the initial motion thresholds from ``motion_thresholds.default.json``
+ * and keep the restored values on disk.
+ *
+ * @returns {Promise<void>} Resolves after the response is applied.
+ * @example await resetMotion();
+ */
+async function resetMotion() {
+  const res = await postJSON('/api/live/config', { motion_reset: true, persist: true });
+  if (!res.ok) throw new Error(res.error || '恢复动作门控初始值失败');
+  applyMotionPayload(res);
+  toast('已恢复动作门控初始值并保存');
 }
 
 function scheduleConfig() {
@@ -700,9 +894,13 @@ function applyServerPoll(data) {
     updateServerStats(engine);
     if (typeof engine.windows === 'number') S.nWindows = engine.windows;
   }
+  // The engine status carries the two mode switches, so the browser gate can
+  // follow gate_enabled/window_enabled changes made from the config panel.
+  syncMotionGate(engine);
 
   for (const sample of data.wave || []) {
     S.wave.push({ t: sample.t, a: sample.a, g: sample.g, ang: sample.ang || null });
+    feedMotionGate(sample.t, sample.a, sample.g);
   }
   if (S.wave.length) {
     const end = S.wave[S.wave.length - 1].t;
@@ -1044,6 +1242,7 @@ function emitSample(acc, gyro, angle) {
   const sample = { t: S.tSynth, a: acc, g: gyro, ang: angle };
   S.out.push(sample);
   S.wave.push(sample);
+  feedMotionGate(sample.t, acc, gyro);
   S.samples += 1;
   const cut = sample.t - 2200;
   while (S.wave.length && S.wave[0].t < cut) S.wave.shift();
@@ -1127,6 +1326,7 @@ function render(res) {
   if (!res || !res.ok) return;
   clearError();
   updateServerStats(res);
+  syncMotionGate(res);
   for (const detection of res.detections || []) {
     showDetection(detection);
     addLogRow(detection);
