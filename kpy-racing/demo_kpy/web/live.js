@@ -119,7 +119,7 @@ const S = {
   simTime: 0,
   simPrevAng: null,
   classes: [],
-  step: 0.5,
+  step: 0.1,
   threshold: 0.55,
   gravityMode: 'auto',
   active: null,
@@ -132,7 +132,7 @@ const S = {
 /* ------------------------------ startup ------------------------------ */
 async function init() {
   bindControls();
-  updateStepLabels(0.5);
+  updateStepLabels(0.1);
   setInterval(draw, 80);
   setInterval(pollStatus, 2000);
   await Promise.all([loadHealth(), loadModelInfo(), loadLiveConfig()]);
@@ -191,10 +191,10 @@ async function loadLiveConfig() {
     const res = await fetch('/api/live/config');
     const cfg = await res.json();
     if (!cfg.ok) return;
-    S.step = Number(cfg.step_sec) || 0.5;
+    S.step = Number(cfg.step_sec) || 0.1;
     S.threshold = Number(cfg.threshold) || 0.55;
     S.gravityMode = cfg.gravity_by || 'auto';
-    if (document.activeElement !== $('stepInput')) $('stepInput').value = S.step.toFixed(1);
+    if (document.activeElement !== $('stepInput')) $('stepInput').value = S.step.toFixed(2);
     if (document.activeElement !== $('confInput')) $('confInput').value = S.threshold.toFixed(2);
     $('gravMode').value = S.gravityMode;
     updateStepLabels(S.step);
@@ -302,8 +302,6 @@ function fillActiveInputs(active) {
   set('actRelFrac', active.rel_frac, 2);
   set('actCloseSec', active.close_sec, 2);
   if (document.activeElement !== $('actMinSamples')) $('actMinSamples').value = String(active.min_samples);
-  set('actPreSec', active.pre_sec, 2);
-  set('actPostSec', active.post_sec, 2);
 }
 
 function readActiveInputs() {
@@ -313,8 +311,6 @@ function readActiveInputs() {
     rel_frac: Number($('actRelFrac').value),
     close_sec: Number($('actCloseSec').value),
     min_samples: Number($('actMinSamples').value),
-    pre_sec: Number($('actPreSec').value),
-    post_sec: Number($('actPostSec').value),
   };
   for (const [key, value] of Object.entries(values)) {
     if (!Number.isFinite(value)) throw new Error(`阈值 ${key} 不是有效数字`);
@@ -324,7 +320,7 @@ function readActiveInputs() {
 
 function describeActive(active) {
   if (!active) return '—';
-  return `acc ${Number(active.acc_thr_g).toFixed(3)} g · gyro ${Number(active.gyro_thr_dps).toFixed(1)} °/s · rel ${Number(active.rel_frac).toFixed(2)} · close ${Number(active.close_sec).toFixed(2)} s · min ${active.min_samples} · pre ${Number(active.pre_sec).toFixed(2)} s · post ${Number(active.post_sec).toFixed(2)} s`;
+  return `acc ${Number(active.acc_thr_g).toFixed(3)} g · gyro ${Number(active.gyro_thr_dps).toFixed(1)} °/s · rel ${Number(active.rel_frac).toFixed(2)} · close ${Number(active.close_sec).toFixed(2)} s · min ${active.min_samples}`;
 }
 
 function applyActivePayload(res) {
@@ -430,7 +426,7 @@ function applyGatePayload(res) {
   const note = $('gateNote');
   if (!note) return;
   const mode = res.gate_enabled
-    ? (res.window_enabled ? '门控开启 · 截取起止窗口' : '门控开启 · 固定 2 s 窗口分类')
+    ? (res.window_enabled ? '门控开启 · 截取起止窗口' : '门控开启 · 2 s 滑窗投票（运动段加权）')
     : '门控关闭 · 固定滑窗识别';
   const saved = res.gate_saved;
   const flagsMatch =
@@ -607,13 +603,13 @@ function scheduleConfig() {
 }
 
 async function applyConfig() {
-  const step = Math.min(1.5, Math.max(0.1, Number($('stepInput').value) || 0.5));
+  const step = Math.min(1.5, Math.max(0.05, Number($('stepInput').value) || 0.1));
   const threshold = Math.min(0.99, Math.max(0.1, Number($('confInput').value) || 0.55));
   const gravity = $('gravMode').value || 'auto';
   S.step = step;
   S.threshold = threshold;
   S.gravityMode = gravity;
-  $('stepInput').value = step.toFixed(1);
+  $('stepInput').value = step.toFixed(2);
   $('confInput').value = threshold.toFixed(2);
   updateStepLabels(step);
   try {
@@ -623,7 +619,7 @@ async function applyConfig() {
       gravity_by: gravity,
     });
     if (!res.ok) throw new Error(res.error || '配置失败');
-    toast(`已应用：步长 ${step.toFixed(1)} s · 阈值 ${threshold.toFixed(2)}`);
+    toast(`已应用：滑窗间隔 ${step.toFixed(2)} s · 阈值 ${threshold.toFixed(2)}`);
   } catch (err) {
     showError(`配置失败：${err.message}`);
   }
@@ -1409,9 +1405,11 @@ function showDetection(det) { race.detect(det);
     `分类窗口 ${det.window_start_s.toFixed(2)}–${det.window_end_s.toFixed(2)} s · ` +
     `覆盖 ${coverage} 个样本 · 推理 ${Number(det.latency_ms).toFixed(1)} ms`;
   $('resultHint').textContent =
-    det.sliding_window
-      ? `滑窗识别：${gestureStart.toFixed(2)}–${gestureEnd.toFixed(2)} s，动作时长 ${gestureDuration.toFixed(2)} s。`
-      : `第 ${det.gesture_index || S.nWindows} 次完整手势已通过落桌和抬指检测，动作时长 ${gestureDuration.toFixed(2)} s。`;
+    det.window_mode === 'slide_vote'
+      ? `滑窗投票：${det.slide_count} 个 2 s 窗口，加权票占比 ${(Number(det.slide_vote_share || 0) * 100).toFixed(0)}%，动作时长 ${gestureDuration.toFixed(2)} s。`
+      : det.sliding_window
+        ? `滑窗识别：${gestureStart.toFixed(2)}–${gestureEnd.toFixed(2)} s，动作时长 ${gestureDuration.toFixed(2)} s。`
+        : `第 ${det.gesture_index || S.nWindows} 次完整手势已通过落桌和抬指检测，动作时长 ${gestureDuration.toFixed(2)} s。`;
   $('latStat').textContent = `${Number(det.latency_ms).toFixed(1)} ms`;
   $('winBadge').textContent = det.sliding_window
     ? `已识别窗口 ${S.nWindows}`
@@ -1448,7 +1446,7 @@ function addLogRow(det) {
     <span class="tm">${clock}</span>
     <span class="cl ${low}">${det.is_gesture ? className : '动作不明确（top1 ' + className + '）'}</span>
     <span class="cf">${(det.confidence * 100).toFixed(1)}% · ${Number(det.gesture_duration_s || 0).toFixed(2)}s</span>
-    <span class="gr">${det.sliding_window ? '固定滑窗' : '落桌 + 抬指通过'}</span>`;
+    <span class="gr">${det.window_mode === 'slide_vote' ? `滑窗投票 ×${det.slide_count}` : (det.sliding_window ? '固定滑窗' : '落桌 + 抬指通过')}</span>`;
   box.prepend(row);
   while (box.children.length > 80) box.removeChild(box.lastChild);
 }

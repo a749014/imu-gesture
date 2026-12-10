@@ -112,8 +112,8 @@
           </div>
 
           <div class="config-grid">
-            <label hidden>旧版窗口平移步长（秒）
-              <input id="stepInput" type="number" min="0.1" max="1.5" step="0.1" value="0.5" />
+            <label>滑窗间隔（秒）
+              <input id="stepInput" type="number" min="0.05" max="1.5" step="0.05" value="0.1" />
             </label>
             <label>置信度阈值
               <input id="confInput" type="number" min="0.1" max="0.99" step="0.05" value="0.55" />
@@ -171,12 +171,6 @@
             <label>最少活动样本
               <input id="actMinSamples" type="number" min="1" max="400" step="1" value="8" />
             </label>
-            <label>起始前导时长（秒）
-              <input id="actPreSec" type="number" min="0" max="1" step="0.05" value="0.2" />
-            </label>
-            <label>结束后续时长（秒）
-              <input id="actPostSec" type="number" min="0" max="1" step="0.05" value="0.2" />
-            </label>
           </div>
           <div class="live-controls">
             <button id="actApplyBtn" class="secondary" type="button">临时应用</button>
@@ -193,7 +187,7 @@
           </div>
           <div class="config-grid">
             <label><input id="gateEnabled" type="checkbox" checked /> 启用起止门控</label>
-            <label><input id="windowEnabled" type="checkbox" checked /> 截取起止窗口（关闭则用固定 2 s 窗口）</label>
+            <label><input id="windowEnabled" type="checkbox" checked /> 截取起止窗口（关闭则 2 s 滑窗投票）</label>
           </div>
           <div class="config-grid">
             <label>落桌峰值下限（g）
@@ -346,7 +340,7 @@
   </main>
 
   <div id="toast" class="toast"></div>
-  <script src="race.js"></script><script src="motion.js?v=20261207"></script><script src="live.js?v=20261207b"></script>
+  <script src="race.js"></script><script src="motion.js?v=20261207"></script><script src="live.js?v=20261209"></script>
 </body>
 </html>
 

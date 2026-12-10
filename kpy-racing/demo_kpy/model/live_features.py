@@ -48,10 +48,6 @@ DEFAULT_CONFIG = {
         "rel_frac": 0.15,
         "close_sec": 0.05,
         "min_samples": 8,
-        # Context kept around each detected start/end marker: ``pre_sec`` is
-        # prepended before a run starts, ``post_sec`` is appended after it ends.
-        "pre_sec": 0.2,
-        "post_sec": 0.2,
     },
     "preprocess": {
         "gravity_already_removed": True,
@@ -431,9 +427,7 @@ def build_signals(a_lin, gyro, ang, fs, active_cfg, remove_bias=True):
         gyro: ``(N, 3)`` angular velocity in deg/s.
         ang: ``(N, 3)`` attitude angles in degrees.
         fs: Sampling rate in Hz.
-        active_cfg: ``CONFIG['active']`` dictionary; ``pre_sec``/``post_sec``
-            pad every active run with context before its start and after its
-            end.
+        active_cfg: ``CONFIG['active']`` dictionary.
         remove_bias: Subtract the quietest-slice gyro bias.
 
     Returns:
@@ -476,18 +470,6 @@ def build_signals(a_lin, gyro, ang, fs, active_cfg, remove_bias=True):
     active = motion & valid
     if active.sum() < active_cfg["min_samples"]:
         active = valid.copy()
-
-    # Keep a little context around the markers: extend every active run by
-    # ``pre_sec`` before its start and ``post_sec`` after its end. Offsets are
-    # clamped to the window, and overlapping paddings simply merge into one run.
-    pre_n = int(round(float(active_cfg.get("pre_sec", 0.0)) * fs))
-    post_n = int(round(float(active_cfg.get("post_sec", 0.0)) * fs))
-    if (pre_n > 0 or post_n > 0) and active.any() and not active.all():
-        padded = np.zeros_like(active)
-        for a, b in mask_segments(active):
-            padded[max(0, a - pre_n) : min(n, b + post_n)] = True
-        active = padded & valid
-
     segs = mask_segments(active)
 
     valid_segs = mask_segments(valid)
@@ -1251,6 +1233,35 @@ def extract_window_features(
     glob = np.nan_to_num(glob, nan=0.0, posinf=0.0, neginf=0.0)
     sequence = np.nan_to_num(sequence, nan=0.0, posinf=0.0, neginf=0.0)
 
+    # Motion strength inside vs outside the valid activity interval. The
+    # interval is the longest active-segment run, i.e. the stretch between the
+    # start marker and the end marker that the activity mask detects. Windows
+    # whose motion is dominated by the parts before the start / after the end
+    # are later down-weighted by the sliding-window vote.
+    seg_start, seg_stop = longest_segment(sig["segs"])
+    n_samples = len(sig["acc_mag"])
+    inside = np.zeros(n_samples, dtype=bool)
+    inside[seg_start:seg_stop] = True
+    outside = ~inside & sig["valid"]
+    acc_mag = np.asarray(sig["acc_mag"], float)
+    gyro_mag = np.asarray(sig["gyro_mag"], float)
+    acc_ref = max(float(np.percentile(acc_mag, 95)), 1e-6)
+    gyro_ref = max(float(np.percentile(gyro_mag, 95)), 1e-6)
+    # Each magnitude is normalised by its own 95th percentile so acceleration
+    # (g) and rotation (deg/s) contribute comparable amounts to "strength".
+    inside_strength = (
+        float(np.mean(acc_mag[inside])) / acc_ref
+        + float(np.mean(gyro_mag[inside])) / gyro_ref
+    ) if inside.any() else 0.0
+    outside_strength = (
+        float(np.mean(acc_mag[outside])) / acc_ref
+        + float(np.mean(gyro_mag[outside])) / gyro_ref
+    ) if outside.any() else 0.0
+    total_strength = inside_strength + outside_strength
+    outside_ratio = (
+        float(outside_strength / total_strength) if total_strength > 1e-9 else 0.0
+    )
+
     meta = {
         "gravity_by": detected_gravity,
         "active_duration_s": float(feats["active_duration_s"]),
@@ -1261,5 +1272,15 @@ def extract_window_features(
         "gyro_mag_mean": float(np.mean(sig["gyro_mag"])),
         "gyro_mag_peak": float(np.max(sig["gyro_mag"])),
         "active_ratio": float(np.mean(sig["active"])),
+        # Valid activity interval (longest active run) and the motion that
+        # happens outside of it; see :func:`extract_window_features` callers.
+        "active_segment_start_s": round(float(seg_start) / float(fs), 3),
+        "active_segment_end_s": round(float(seg_stop) / float(fs), 3),
+        "active_segment_ratio": round(
+            float(seg_stop - seg_start) / float(max(1, n_samples)), 4
+        ),
+        "inside_motion_strength": round(float(inside_strength), 4),
+        "outside_motion_strength": round(float(outside_strength), 4),
+        "outside_motion_ratio": round(float(outside_ratio), 4),
     }
     return sequence.astype(np.float32), glob.astype(np.float32), meta

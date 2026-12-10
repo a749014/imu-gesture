@@ -5,7 +5,8 @@
  *     1. gate_enabled = true,  window_enabled = true  -> one classification per
  *        complete landing -> action -> lift cycle, using the gesture window;
  *     2. gate_enabled = true,  window_enabled = false -> one classification per
- *        confirmed lift, using a fixed 2 s window;
+ *        confirmed lift, computed as a motion-weighted majority vote over
+ *        several 2 s windows sliding by step_sec;
  *     3. gate_enabled = false (window cropping off as well) -> pure sliding
  *        recognition every step_sec. Windows that cover the finger landing or
  *        the finger lifting phase are classified too and fire commands in real

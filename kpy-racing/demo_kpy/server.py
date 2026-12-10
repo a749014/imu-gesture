@@ -63,8 +63,6 @@ ACTIVE_BOUNDS = {
     "rel_frac": (0.01, 1.0),
     "close_sec": (0.0, 0.5),
     "min_samples": (1, 400),
-    "pre_sec": (0.0, 1.0),
-    "post_sec": (0.0, 1.0),
 }
 
 
@@ -138,8 +136,9 @@ def _read_active_json(path: Path) -> dict | None:
         raw = json.loads(path.read_text(encoding="utf-8-sig"))
         block = raw.get("active") if isinstance(raw, dict) and "active" in raw else raw
         if isinstance(block, dict):
-            # Files written by older versions lack pre_sec/post_sec; fill them
-            # from the current defaults instead of discarding the whole file.
+            # Files written by older versions may still carry the retired
+            # ``pre_sec``/``post_sec`` padding keys; unknown keys are dropped
+            # here instead of discarding the whole file.
             known = {k: v for k, v in block.items() if k in ACTIVE_BOUNDS}
             block = {**DEFAULT_CONFIG["active"], **known}
         return sanitize_active(block)
@@ -447,7 +446,8 @@ def save_gate(values, enabled=True, window_enabled=True) -> dict:
     Parameters:
         values: Gate mapping validated by :func:`sanitize_gate`.
         enabled: Whether the causal start/end gate is enabled.
-        window_enabled: Whether a classification window is extracted.
+        window_enabled: True to classify one gesture-anchored window; False
+            selects the sliding windows + motion-weighted vote mode.
 
     Returns:
         The cleaned gate dict that was written.
@@ -788,6 +788,49 @@ def predict_bundle(zip_path: Path, filename: str) -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# Sliding-window vote weighting
+# ---------------------------------------------------------------------------
+# A 2 s window may hold unrelated movement before its start marker or after its
+# end marker. ``extract_window_features`` reports how much of the window motion
+# happens outside the valid activity interval (``outside_motion_ratio``); the
+# vote uses that share to down-weight contaminated windows:
+#
+#     factor = 1 / (1 + eta * outside_ratio), clipped to [min, 1]
+#
+# ``eta`` controls how fast the weight decays and ``min`` keeps a strongly
+# contaminated window from being silenced completely.
+OUTSIDE_VOTE_ETA = 4.0
+OUTSIDE_VOTE_MIN_FACTOR = 0.2
+
+
+def outside_vote_factor(outside_ratio) -> float:
+    """Map the out-of-interval motion share to a vote-weight multiplier.
+
+    Parameters:
+        outside_ratio: Share of the window motion that happens outside the
+            valid activity interval, in ``0..1``; ``None`` or a non-numeric
+            value means "unknown" and is treated as uncontaminated.
+
+    Returns:
+        Multiplier in ``[OUTSIDE_VOTE_MIN_FACTOR, 1.0]``. 1.0 means the whole
+        window motion lies inside the interval, i.e. no penalty.
+
+    Example:
+        outside_vote_factor(0.0)   # 1.0
+        outside_vote_factor(0.5)   # 0.333...
+    """
+    try:
+        ratio = float(outside_ratio or 0.0)
+    except (TypeError, ValueError):
+        return 1.0
+    if not np.isfinite(ratio) or ratio <= 0.0:
+        return 1.0
+    ratio = min(1.0, ratio)
+    factor = 1.0 / (1.0 + OUTSIDE_VOTE_ETA * ratio)
+    return float(max(OUTSIDE_VOTE_MIN_FACTOR, factor))
+
+
 class LiveInferenceEngine:
     """Streaming 2 s @ 200 Hz window inference for Bluetooth IMU samples.
 
@@ -809,7 +852,7 @@ class LiveInferenceEngine:
         device="cpu",
         fs=200.0,
         window_sec=2.0,
-        step_sec=0.5,
+        step_sec=0.1,
         threshold=0.55,
         active_cfg=None,
         gate_cfg=None,
@@ -825,7 +868,8 @@ class LiveInferenceEngine:
             device: Torch device string.
             fs: Uniform sampling rate in Hz (model training rate).
             window_sec: Window length in seconds (2 s = 400 points).
-            step_sec: Default hop between consecutive windows.
+            step_sec: Hop between consecutive windows in the sliding-vote
+                mode (0.1 s); the gate-off sliding mode reuses it.
             threshold: Confidence below which the demo reports no gesture.
             active_cfg: Activity-mask thresholds used to find the start/end of
                 motion inside each window; defaults to the live_features values.
@@ -911,6 +955,7 @@ class LiveInferenceEngine:
         self.gate_origin_ms = None
         self.gate_last_ms = None
         self.gate_seen_gestures = 0
+        self._gate_end_seen: dict[int, float | None] = {}
         self.gate_jobs.clear()
         self.gate_state = "waiting_contact"
         self.gate_message = message
@@ -930,7 +975,8 @@ class LiveInferenceEngine:
         if not self.window_enabled:
             return (
                 "gate_only",
-                "起止门控已开启、截取窗口已关闭；每个完整手势使用固定 2 s 窗口分类。",
+                "起止门控已开启、截取窗口已关闭；每个完整手势从终止点向起点"
+                "回滑 2 s 窗口，由运动段加权多数票决定结果。",
             )
         return "waiting_contact", "等待手指落桌；检测到有效接触后才会启动动作识别。"
 
@@ -955,6 +1001,7 @@ class LiveInferenceEngine:
         self.gate_origin_ms: float | None = None
         self.gate_last_ms: float | None = None
         self.gate_seen_gestures = 0
+        self._gate_end_seen: dict[int, float | None] = {}
         self.gate_jobs: list[dict] = []
         self.gesture_count = 0
         self.gate_rejected = 0
@@ -985,7 +1032,11 @@ class LiveInferenceEngine:
         ]
 
     def _collect_gate_jobs(self) -> None:
-        """Remember newly confirmed starts; the detector owns their live state."""
+        """Remember newly confirmed starts; the detector owns their live state.
+
+        Also prints every confirmed start and end to the terminal, because the
+        HTTP request log is quiet for the high-rate BLE endpoints.
+        """
         gestures = self.gate_detector.gestures
         while self.gate_seen_gestures < len(gestures):
             gesture = gestures[self.gate_seen_gestures]
@@ -1003,6 +1054,35 @@ class LiveInferenceEngine:
                 "window_start_ms": start_ms,
                 "window_end_ms": start_ms + self.window_sec * 1000.0,
             })
+            print(
+                f"[gate] start group={int(gesture.group)}"
+                f" t={float(gesture.start_t):.3f}s"
+                f" abs={start_ms / 1000.0:.3f}s"
+                f" score={float(gesture.start_score):.2f}",
+                flush=True,
+            )
+
+        # ``end_t`` is set when the lift is confirmed and cleared again if a
+        # late burst reopens the same gesture, so report every new value.
+        for job in self.gate_jobs:
+            gesture = job["gesture"]
+            end_t = None if gesture.end_t is None else float(gesture.end_t)
+            key = id(gesture)
+            previous = self._gate_end_seen.get(key, "unset")
+            if end_t is not None and end_t != previous:
+                abs_ms = float(self.gate_origin_ms) + end_t * 1000.0
+                print(
+                    f"[gate] end group={int(gesture.group)}"
+                    f" t={end_t:.3f}s"
+                    f" abs={abs_ms / 1000.0:.3f}s"
+                    f" duration={end_t - float(gesture.start_t):.3f}s"
+                    f" reason={gesture.end_reason or 'quiet'}"
+                    f" score={float(gesture.end_score):.2f}"
+                    f" valid={bool(gesture.valid)}"
+                    f" react={int(gesture.reactivations)}",
+                    flush=True,
+                )
+            self._gate_end_seen[key] = end_t
 
     @staticmethod
     def _fallback_angles(acc: np.ndarray) -> np.ndarray:
@@ -1092,13 +1172,379 @@ class LiveInferenceEngine:
         )
         if waiting:
             self.gate_state = "settling"
-            self.gate_message = "已检测到抬指，正在确认手势完整性并准备分类……"
+            self.gate_message = (
+                "已检测到抬指；正在等待滑窗数据并汇总运动段加权投票……"
+                if not self.window_enabled
+                else "已检测到抬指，正在确认手势完整性并准备分类……"
+            )
         else:
             self.gate_state = "waiting_contact"
             self.gate_message = "等待手指落桌；不规则晃动不会直接触发动作分类。"
 
+    def _slide_plan_ms(self, start_ms: float, end_ms: float) -> list[float]:
+        """Plan the sliding-window starts used by the vote mode.
+
+        The window tail is anchored at the detected gesture end and slides
+        backwards: the first window is ``[end - window_sec, end]``, every next
+        one moves ``step_sec`` earlier, and the last one starts exactly at the
+        detected gesture start (``[start, start + window_sec]``). A gesture
+        longer than the window has no room to slide and falls back to that
+        single gesture-anchored window.
+
+        Parameters:
+            start_ms: Confirmed gesture start on the millisecond timeline.
+            end_ms: Confirmed gesture end on the millisecond timeline.
+
+        Returns:
+            Increasing list of window start times in milliseconds.
+
+        Example:
+            engine._slide_plan_ms(1000.0, 2200.0)  # [200, 300, ..., 1000]
+        """
+        win_ms = self.window_sec * 1000.0
+        step_ms = max(1.0, self.step_sec * 1000.0)
+        first = float(end_ms) - win_ms
+        last = float(start_ms)
+        if last + 1e-6 < first:
+            return [last]
+        count = int(math.floor((last - first) / step_ms + 1e-6))
+        starts = [first + i * step_ms for i in range(count + 1)]
+        if last - starts[-1] > 1e-6:
+            # Guarantee a final window whose head touches the gesture start.
+            starts.append(last)
+        return starts
+
+    def _advance_slide_vote(
+        self, job: dict, end_ms: float, now_ms: float, merge_pending: bool, model_id: str
+    ) -> tuple[str, dict | None]:
+        """Classify the sliding windows of one confirmed gesture.
+
+        Windows are planned by :meth:`_slide_plan_ms`; each one is classified
+        as soon as its full window of samples is buffered, so long gestures do
+        not trigger one large inference burst at the end. The final vote is
+        emitted only after the merge window has closed and every planned
+        window has been classified.
+
+        Parameters:
+            job: Gate job dict created by :meth:`_collect_gate_jobs`.
+            end_ms: Confirmed gesture end on the millisecond timeline.
+            now_ms: Newest buffered sample time in milliseconds.
+            merge_pending: True while a new contact candidate inside the merge
+                window may still extend this gesture.
+            model_id: Model registry id, e.g. ``"kpy"``.
+
+        Returns:
+            ``("waiting", None)`` when more data or the merge decision is
+            needed, ``("rejected", None)`` when no window could be built, or
+            ``("done", detection)`` with the voted result.
+
+        Example:
+            status, det = engine._advance_slide_vote(job, 1500.0, 3600.0,
+                                                     False, "kpy")
+        """
+        win_ms = self.window_sec * 1000.0
+        starts = self._slide_plan_ms(float(job["start_ms"]), end_ms)
+        job["slide_starts"] = starts
+        # Slides are keyed by start time so a merge that moves the gesture end
+        # can shift the whole plan without invalidating earlier inferences.
+        slides_map: dict = job.setdefault("slides", {})
+
+        # Classify every planned window whose data is fully buffered. Window
+        # ends increase with the start, so the first unfinished one stops the
+        # loop; a None entry marks a window that could not be built.
+        for start_ms in starts:
+            key = round(float(start_ms), 3)
+            if key in slides_map:
+                continue
+            if now_ms + 1e-6 < start_ms + win_ms:
+                break
+            window = self._build_window(start_ms, start_ms + win_ms)
+            if window is None:
+                slides_map[key] = None
+                continue
+            det = self._predict_window(
+                window[0], window[1], window[2],
+                start_ms, start_ms + win_ms, window[3], model_id,
+                with_probs=True,
+            )
+            slides_map[key] = det
+            # Per-window votes are printed together with the final tally by
+            # ``_log_gesture_block`` so every gesture prints one block.
+
+        if merge_pending:
+            return "waiting", None
+        keys = [round(float(s), 3) for s in starts]
+        if any(key not in slides_map for key in keys):
+            return "waiting", None
+        valid = [slides_map[key] for key in keys if slides_map[key] is not None]
+        if not valid:
+            return "rejected", None
+        return "done", self._vote_slides(job, end_ms, valid)
+
+    def _vote_slides(self, job: dict, end_ms: float, slides: list[dict]) -> dict:
+        """Fuse sliding-window predictions with a motion-weighted vote.
+
+        Every sliding window casts one vote for its top-1 class. The vote
+        weight is ``active_ratio`` multiplied by the out-of-interval penalty
+        :func:`outside_vote_factor`, i.e. the share of the window covered by
+        the detected motion, reduced when unrelated movement before the start
+        marker or after the end marker is strong. Windows that mostly hold
+        quiet data or unrelated movement therefore cannot outvote windows that
+        hold the actual gesture. Ties are broken by the summed weighted
+        probability, and the reported confidence is the weighted mean
+        probability of the winning class.
+
+        Parameters:
+            job: Gate job dict holding the confirmed gesture.
+            end_ms: Confirmed gesture end on the millisecond timeline.
+            slides: Non-empty list of per-window detection dictionaries that
+                were produced with ``with_probs=True``.
+
+        Returns:
+            Detection dictionary describing the whole gesture.
+
+        Example:
+            det = engine._vote_slides(job, 1500.0, job["slides"])
+        """
+        gesture = job["gesture"]
+        base = max(slides, key=lambda d: float(d["confidence"]))
+        classes = [int(c) for c in (base.get("window_classes") or self.classes)]
+        n_cls = len(classes)
+        weights = np.asarray(
+            [
+                max(0.0, float(d.get("active_ratio") or 0.0))
+                * outside_vote_factor(d.get("outside_motion_ratio"))
+                for d in slides
+            ],
+            dtype=float,
+        )
+        if float(weights.sum()) <= 1e-9:
+            # No activity-mask information: keep the out-of-interval penalty
+            # and give every remaining window one equal vote.
+            weights = np.asarray(
+                [outside_vote_factor(d.get("outside_motion_ratio")) for d in slides],
+                dtype=float,
+            )
+        votes = np.zeros(n_cls, dtype=float)
+        counts = np.zeros(n_cls, dtype=int)
+        prob_sum = np.zeros(n_cls, dtype=float)
+        used_weight = 0.0
+        for det, weight in zip(slides, weights):
+            probs = np.asarray(det.get("window_probs") or [], dtype=float)
+            if probs.shape != (n_cls,):
+                continue
+            used_weight += float(weight)
+            top = int(np.argmax(probs))
+            votes[top] += float(weight)
+            counts[top] += 1
+            prob_sum += float(weight) * probs
+        if used_weight <= 1e-9:
+            # No usable probability vector: one equal vote per top-1 class.
+            used_weight = float(len(slides))
+            for det in slides:
+                top = classes.index(int(det["predicted_MovementId"]))
+                votes[top] += 1.0
+                counts[top] += 1
+        best = max(
+            range(n_cls), key=lambda i: (float(votes[i]), float(prob_sum[i]))
+        )
+        order = sorted(
+            range(n_cls),
+            key=lambda i: (float(votes[i]), float(prob_sum[i])),
+            reverse=True,
+        )
+        if prob_sum.any():
+            top3 = [
+                {
+                    "movement_id": int(classes[int(i)]),
+                    "probability": round(float(prob_sum[int(i)] / used_weight), 6),
+                }
+                for i in order[:3]
+            ]
+            confidence = float(prob_sum[best] / used_weight)
+        else:
+            top3 = list(base.get("top3") or [])
+            confidence = float(base["confidence"])
+        win_ms = self.window_sec * 1000.0
+        starts = self._slide_plan_ms(float(job["start_ms"]), end_ms)
+        union_start = float(starts[0])
+        union_end = float(starts[-1] + win_ms)
+        samples = max(
+            0,
+            bisect.bisect_right(self.times, union_end)
+            - bisect.bisect_left(self.times, union_start),
+        )
+        det = {
+            key: value
+            for key, value in base.items()
+            if key not in ("window_probs", "window_classes")
+        }
+        det.update({
+            "predicted_MovementId": int(classes[best]),
+            "confidence": round(confidence, 6),
+            "top3": top3,
+            "is_gesture": bool(confidence >= self.threshold),
+            "threshold": self.threshold,
+            "window_mode": "slide_vote",
+            "window_start_ms": round(union_start, 3),
+            "window_end_ms": round(union_end, 3),
+            "window_start_s": round(union_start / 1000.0, 3),
+            "window_end_s": round(union_end / 1000.0, 3),
+            "samples_in_window": int(samples),
+            "latency_ms": round(
+                float(sum(float(d.get("latency_ms") or 0.0) for d in slides)), 2
+            ),
+            "slide_count": len(slides),
+            "slide_step_s": round(float(self.step_sec), 3),
+            "slide_votes": {
+                str(classes[int(i)]): round(float(votes[int(i)]), 4)
+                for i in range(n_cls)
+                if votes[int(i)] > 0
+            },
+            "slide_vote_counts": {
+                str(classes[int(i)]): int(counts[int(i)])
+                for i in range(n_cls)
+                if counts[int(i)] > 0
+            },
+            "slide_vote_share": (
+                round(float(votes[best] / used_weight), 4) if used_weight else 0.0
+            ),
+            "slide_windows": [
+                {
+                    "window_start_s": d["window_start_s"],
+                    "window_end_s": d["window_end_s"],
+                    "predicted_MovementId": d["predicted_MovementId"],
+                    "confidence": d["confidence"],
+                    "active_ratio": d.get("active_ratio"),
+                    "outside_motion_ratio": d.get("outside_motion_ratio"),
+                    "vote_weight": round(float(weight), 4),
+                }
+                for d, weight in zip(slides, weights)
+            ],
+            "gesture_start_s": round(float(job["start_ms"]) / 1000.0, 3),
+            "gesture_end_s": round(float(end_ms) / 1000.0, 3),
+            "gesture_duration_s": round(
+                max(0.0, float(gesture.end_t) - float(gesture.start_t)), 3
+            ),
+        })
+        return det
+
+    def _log_gesture_block(
+        self,
+        index: int,
+        job: dict,
+        det: dict,
+        gesture_end_ms: float,
+        gesture_raw: int,
+    ) -> None:
+        """Print one consolidated block for a finished gesture.
+
+        The block lists every sliding window's own vote and the final motion
+        weighted vote, so the terminal shows the full reasoning of one gesture
+        instead of continuous per-request HTTP logs. When window extraction is
+        on (``window_mode == "gesture"``) the gesture was classified by a
+        single window, which is reported as the only vote.
+
+        Parameters:
+            index: 1-based gesture counter shown after ``#``.
+            job: Gate job dict that produced this gesture.
+            det: Detection dictionary for the whole gesture.
+            gesture_end_ms: Confirmed gesture end in milliseconds.
+            gesture_raw: Raw sample count covered by the gesture interval.
+
+        Returns:
+            None.
+
+        Example:
+            engine._log_gesture_block(3, job, det, 48210.0, 512)
+        """
+        start_s = float(job["start_ms"]) / 1000.0
+        end_s = float(gesture_end_ms) / 1000.0
+        mode = det.get("window_mode", "gesture")
+        windows = det.get("slide_windows") or [
+            {
+                "window_start_s": det.get("window_start_s"),
+                "window_end_s": det.get("window_end_s"),
+                "predicted_MovementId": det.get("predicted_MovementId"),
+                "confidence": det.get("confidence"),
+                "active_ratio": det.get("active_ratio"),
+            }
+        ]
+        lines = [
+            f"[vote] #{index} mode={mode}"
+            f" gesture={start_s:.2f}-{end_s:.2f}s"
+            f" duration={max(0.0, end_s - start_s):.3f}s"
+            f" raw_samples={int(gesture_raw)}"
+            f" windows={len(windows)}"
+        ]
+        for slot, win in enumerate(windows, start=1):
+            w_start = win.get("window_start_s")
+            w_end = win.get("window_end_s")
+            span = (
+                f"{float(w_start):.2f}-{float(w_end):.2f}s"
+                if w_start is not None and w_end is not None
+                else "n/a"
+            )
+            weight = float(win.get("active_ratio") or 0.0)
+            outside = float(win.get("outside_motion_ratio") or 0.0)
+            vote_weight = win.get("vote_weight")
+            if vote_weight is None:
+                # Single-window mode has no vote; show the effective weight
+                # that the vote mode would have used.
+                vote_weight = weight * outside_vote_factor(outside)
+            lines.append(
+                f"  vote {slot}/{len(windows)}"
+                f" window={span}"
+                f" id={int(win.get('predicted_MovementId', -1))}"
+                f" conf={float(win.get('confidence') or 0.0):.3f}"
+                f" act={weight:.2f}"
+                f" out={outside:.2f}"
+                f" w={float(vote_weight):.2f}"
+            )
+        if mode == "slide_vote":
+            votes_text = " ".join(
+                f"{key}:{float(value):.2f}"
+                for key, value in sorted(
+                    det.get("slide_votes", {}).items(),
+                    key=lambda kv: -float(kv[1]),
+                )
+            )
+            lines.append(
+                f"  final id={int(det['predicted_MovementId'])}"
+                f" conf={float(det['confidence']):.3f}"
+                f" vote_share={float(det.get('slide_vote_share', 0.0)):.2f}"
+                f" is_gesture={bool(det['is_gesture'])}"
+                f" votes=[{votes_text}]"
+                f" window_raw_samples={int(det.get('samples_in_window', 0))}"
+            )
+        else:
+            lines.append(
+                f"  final id={int(det['predicted_MovementId'])}"
+                f" conf={float(det['confidence']):.3f}"
+                f" is_gesture={bool(det['is_gesture'])}"
+                f" window_raw_samples={int(det.get('samples_in_window', 0))}"
+            )
+        print("\n".join(lines), flush=True)
+
     def _predict_ready_gestures(self, model_id: str) -> list[dict]:
-        """Classify only complete, lift-confirmed gestures using a 2 s window."""
+        """Classify completed, lift-confirmed gestures and emit one result each.
+
+        With window extraction on, one gesture-anchored 2 s window is
+        classified. With it off, 2 s windows slide backwards over the gesture
+        (the last window ends at the detected end, every next one moves
+        ``step_sec`` earlier until the window start reaches the detected
+        gesture start) and the gesture result is a motion-weighted majority
+        vote of the per-window predictions.
+
+        Parameters:
+            model_id: Model registry id, e.g. ``"kpy"``.
+
+        Returns:
+            Newly completed detection dictionaries.
+
+        Example:
+            dets = engine._predict_ready_gestures("kpy")
+        """
         if not self.times:
             return []
         now_ms = float(self.times[-1])
@@ -1120,39 +1566,45 @@ class LiveInferenceEngine:
             # If a new candidate has appeared inside the merge window, let
             # the detector confirm/reject it before classifying the old interval.
             pending = self.gate_detector.pending
-            if (
+            merge_pending = (
                 pending is not None
-                and float(pending.get("t", math.inf)) - float(gesture.end_t) <= self.gate_cfg.merge_window_sec
-            ):
-                keep_jobs.append(job)
-                continue
-
+                and float(pending.get("t", math.inf)) - float(gesture.end_t)
+                <= self.gate_cfg.merge_window_sec
+            )
             gesture_end_ms = self.gate_origin_ms + float(gesture.end_t) * 1000.0
-            # 截取窗口开启：从动作起点开始、包含起止标记的窗口；
-            # 关闭：退回到以动作终点结尾的固定 2 s 窗口。
+
             if self.window_enabled:
+                # 截取窗口开启：从动作起点开始、包含起止标记的单个窗口。
                 window_start_ms = float(job["window_start_ms"])
                 window_end_ms = float(job["window_end_ms"])
+                ready_ms = max(window_end_ms, gesture_end_ms + merge_ms)
+                if merge_pending or now_ms + 1e-6 < ready_ms:
+                    keep_jobs.append(job)
+                    continue
+                window = self._build_window(window_start_ms, window_end_ms)
+                if window is None:
+                    self.gate_rejected += 1
+                    continue
+                det = self._predict_window(
+                    window[0], window[1], window[2],
+                    window_start_ms,
+                    window_end_ms,
+                    window[3],
+                    model_id,
+                )
+                det["window_mode"] = "gesture"
             else:
-                window_end_ms = gesture_end_ms
-                window_start_ms = gesture_end_ms - self.window_sec * 1000.0
-            ready_ms = max(window_end_ms, gesture_end_ms + merge_ms)
-            if now_ms + 1e-6 < ready_ms:
-                keep_jobs.append(job)
-                continue
+                # 截取窗口关闭：多个 2 s 滑窗 + 运动段加权多数票。
+                status, det = self._advance_slide_vote(
+                    job, gesture_end_ms, now_ms, merge_pending, model_id
+                )
+                if status == "waiting":
+                    keep_jobs.append(job)
+                    continue
+                if status == "rejected" or det is None:
+                    self.gate_rejected += 1
+                    continue
 
-            window = self._build_window(window_start_ms, window_end_ms)
-            if window is None:
-                self.gate_rejected += 1
-                continue
-
-            det = self._predict_window(
-                window[0], window[1], window[2],
-                window_start_ms,
-                window_end_ms,
-                window[3],
-                model_id,
-            )
             self.gesture_count += 1
             gesture_raw = max(
                 0,
@@ -1162,7 +1614,6 @@ class LiveInferenceEngine:
             det.update({
                 "gate_passed": True,
                 "gesture_index": self.gesture_count,
-                "window_mode": "gesture" if self.window_enabled else "fixed",
                 "gesture_start_s": round(float(job["start_ms"]) / 1000.0, 3),
                 "gesture_end_s": round(float(gesture_end_ms) / 1000.0, 3),
                 "gesture_duration_s": round(
@@ -1174,19 +1625,8 @@ class LiveInferenceEngine:
                 "end_score": round(float(gesture.end_score), 4),
                 "gate_end_reason": gesture.end_reason,
             })
-            # One line per completed detection: raw gesture length plus the
-            # start/end offsets relative to the detector group origin.
-            print(
-                f"[detect] #{self.gesture_count}"
-                f" window_mode={'gesture' if self.window_enabled else 'fixed'}"
-                f" raw_samples={gesture_raw}"
-                f" window_raw_samples={int(det['samples_in_window'])}"
-                f" start_t={float(gesture.start_t):.3f}s"
-                f" end_t={float(gesture.end_t):.3f}s"
-                f" duration_s={float(gesture.end_t) - float(gesture.start_t):.3f}"
-                f" movement_id={int(det['predicted_MovementId'])}"
-                f" confidence={float(det['confidence']):.3f}",
-                flush=True,
+            self._log_gesture_block(
+                self.gesture_count, job, det, gesture_end_ms, gesture_raw
             )
             detections.append(det)
             self.windows += 1
@@ -1216,7 +1656,9 @@ class LiveInferenceEngine:
             self.session = session
             return self.status()
 
-    def configure(self, step_sec=None, threshold=None, gravity_by=None) -> dict:
+    def configure(
+        self, step_sec=None, threshold=None, gravity_by=None
+    ) -> dict:
         """Update live configuration without clearing buffered samples.
 
         Parameters:
@@ -1228,7 +1670,7 @@ class LiveInferenceEngine:
             Updated status dictionary.
 
         Example:
-            engine.configure(step_sec=0.5, threshold=0.6)
+            engine.configure(step_sec=0.1, threshold=0.6)
         """
         with self._lock:
             self._apply_settings(step_sec, threshold, gravity_by)
@@ -1268,7 +1710,9 @@ class LiveInferenceEngine:
                 thresholds.
             gate_enabled: Enable/disable the causal start/end gate.
             window_enabled: Enable/disable classification-window extraction;
-                only meaningful while the gate is enabled.
+                when disabled the gesture is classified by sliding windows and
+                a motion-weighted majority vote. Only meaningful while the gate
+                is enabled.
 
         Returns:
             Dict with ``gate``, ``gate_enabled`` and ``window_enabled``.
@@ -1303,7 +1747,7 @@ class LiveInferenceEngine:
             None.
 
         Example:
-            engine._apply_settings(0.5, None, "auto")
+            engine._apply_settings(0.1, None, "auto")
         """
         if step_sec is not None:
             value = float(step_sec)
@@ -1414,7 +1858,10 @@ class LiveInferenceEngine:
         ang_o = np.column_stack(angle_cols)
         return acc_o, gyro_o, ang_o, count
 
-    def _predict_window(self, acc, gyro, ang, start_ms, end_ms, sample_count, model_id="kpy") -> dict:
+    def _predict_window(
+        self, acc, gyro, ang, start_ms, end_ms, sample_count,
+        model_id="kpy", with_probs=False,
+    ) -> dict:
         """Build features and run the ResNet-1D on one resampled window.
 
         Parameters:
@@ -1424,6 +1871,9 @@ class LiveInferenceEngine:
             start_ms: Window start time.
             end_ms: Window end time.
             sample_count: Number of raw samples that covered the window.
+            model_id: Model registry id, e.g. ``"kpy"``.
+            with_probs: Attach the full class-probability vector and class
+                list, used by the sliding-window vote.
 
         Returns:
             Detection dictionary ready for JSON serialisation.
@@ -1488,6 +1938,10 @@ class LiveInferenceEngine:
             "latency_ms": round(float(latency_ms), 2),
         }
         det.update(meta)
+        if with_probs:
+            # Consumed by ``_vote_slides``; never emitted to the browser.
+            det["window_probs"] = [float(p) for p in probs]
+            det["window_classes"] = [int(c) for c in classes]
         return det
 
     def push(self, samples, times=None, device_rate=None, session=None, model_id="kpy") -> dict:
@@ -1572,7 +2026,15 @@ class LiveInferenceEngine:
                 self.arrivals.popleft()
 
             if self.times:
-                keep_from = self.times[-1] - (self.window_sec + 3.0) * 1000.0
+                keep_sec = self.window_sec + 3.0
+                if self.gate_enabled and not self.window_enabled:
+                    # Vote mode classifies several windows spanning the whole
+                    # gesture, so keep the gesture span plus margin buffered.
+                    keep_sec = max(
+                        keep_sec,
+                        self.window_sec + self.gate_values["max_gesture_sec"] + 0.5,
+                    )
+                keep_from = self.times[-1] - keep_sec * 1000.0
                 drop = bisect.bisect_left(self.times, keep_from)
                 if drop > 0:
                     del self.times[:drop]
@@ -1633,11 +2095,12 @@ class LiveInferenceEngine:
                 "gesture_index": self.windows + 1,
             })
             print(
-                f"[detect] sliding raw_samples={int(window[3])}"
-                f" start_t={start_ms / 1000.0:.3f}s"
-                f" end_t={self.next_end_ms / 1000.0:.3f}s"
-                f" movement_id={int(det['predicted_MovementId'])}"
-                f" confidence={float(det['confidence']):.3f}",
+                f"[window] #{self.windows + 1} mode=sliding"
+                f" window={start_ms / 1000.0:.2f}-{self.next_end_ms / 1000.0:.2f}s"
+                f" raw_samples={int(window[3])}"
+                f" vote id={int(det['predicted_MovementId'])}"
+                f" conf={float(det['confidence']):.3f}"
+                f" is_gesture={bool(det.get('is_gesture', False))}",
                 flush=True,
             )
             detections.append(det)
@@ -1671,27 +2134,36 @@ class LiveInferenceEngine:
             if self.next_end_ms is None:
                 return None
             return max(0.0, self.next_end_ms - self.times[-1])
+        win_ms = self.window_sec * 1000.0
+        merge_ms = self.gate_cfg.merge_window_sec * 1000.0
         ready_times = []
         pending = self.gate_detector.pending
         for job in self.gate_jobs:
             gesture = job["gesture"]
-            if gesture.end_t is not None and gesture.end_reason == "quiet":
-                if (
-                    pending is not None
-                    and float(pending.get("t", math.inf)) - float(gesture.end_t)
-                    <= self.gate_cfg.merge_window_sec
-                ):
-                    continue
-                end_ms = self.gate_origin_ms + float(gesture.end_t) * 1000.0
-                window_end_ms = (
-                    float(job["window_end_ms"]) if self.window_enabled else end_ms
-                )
+            if gesture.end_t is None or gesture.end_reason != "quiet":
+                continue
+            if (
+                pending is not None
+                and float(pending.get("t", math.inf)) - float(gesture.end_t)
+                <= self.gate_cfg.merge_window_sec
+            ):
+                continue
+            end_ms = self.gate_origin_ms + float(gesture.end_t) * 1000.0
+            if self.window_enabled:
                 ready_times.append(
-                    max(
-                        window_end_ms,
-                        end_ms + self.gate_cfg.merge_window_sec * 1000.0,
-                    )
+                    max(float(job["window_end_ms"]), end_ms + merge_ms)
                 )
+                continue
+            starts = self._slide_plan_ms(float(job["start_ms"]), end_ms)
+            slides_map = job.get("slides", {})
+            next_ready = None
+            for start_ms in starts:
+                if round(float(start_ms), 3) not in slides_map:
+                    next_ready = float(start_ms) + win_ms
+                    break
+            if next_ready is None:
+                next_ready = max(starts[-1] + win_ms, end_ms + merge_ms)
+            ready_times.append(next_ready)
         if not ready_times:
             return None
         return max(0.0, min(ready_times) - self.times[-1])
@@ -1838,10 +2310,11 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "ResNet1D-IMU-Demo/1.0"
 
     def log_message(self, fmt: str, *args) -> None:
-        """Print request logs except the high-rate live push endpoint."""
-        if "/api/live/push" in (fmt % args):
+        """Print request logs except the high-rate live push/poll endpoints."""
+        message = fmt % args
+        if "/api/live/push" in message or "/api/ble/poll" in message:
             return
-        print("[http]", fmt % args)
+        print("[http]", message)
 
     def send_json(self, payload: dict, status: int = 200) -> None:
         body = json_bytes(payload)
@@ -2104,7 +2577,9 @@ class Handler(BaseHTTPRequestHandler):
                 is rebuilt, so an in-progress gesture is discarded).
             gate_reset: true restores ``gate_thresholds.default.json`` and
                 turns both switches back on.
-            gate_enabled / window_enabled: mode switches, applied immediately.
+            gate_enabled / window_enabled: mode switches, applied immediately;
+                with the gate on, ``window_enabled=false`` selects the sliding
+                windows + motion-weighted vote mode.
             motion: full browser motion-gate dict (milliseconds), stored as-is
                 so web/motion.js can read it back on the next page load.
             motion_reset: true restores ``motion_thresholds.default.json``.
@@ -2251,7 +2726,8 @@ class QuietThreadingHTTPServer(ThreadingHTTPServer):
         if isinstance(
             exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
         ):
-            print(f"[http] 客户端 {client_address[0]} 已断开，忽略响应写入失败。")
+            # A closed tab is the normal disconnect path; stay silent so the
+            # terminal only shows window votes and final results.
             return
         super().handle_error(request, client_address)
 
@@ -2264,8 +2740,8 @@ def main() -> None:
     parser.add_argument(
         "--step-sec",
         type=float,
-        default=0.5,
-        help="实时识别窗口平移时长（秒），默认 0.5；窗口固定 2 秒。",
+        default=0.1,
+        help="门控滑窗投票的滑窗间隔（秒），默认 0.1；窗口固定 2 秒。",
     )
     parser.add_argument(
         "--threshold",
@@ -2302,7 +2778,8 @@ def main() -> None:
     print(f"模型：{MODEL_PATH.name} | 设备：{DEVICE}")
     print(
         f"实时识别：窗口 {LIVE.window_sec:.1f}s / {LIVE.n_out} 点 @ {LIVE.fs:.0f}Hz"
-        f" | 步长 {LIVE.step_sec:.2f}s | 阈值 {LIVE.threshold:.2f}"
+        f" | 滑窗间隔 {LIVE.step_sec:.2f}s"
+        f" | 阈值 {LIVE.threshold:.2f}"
     )
     print(f"离线识别：{url}/")
     print(f"蓝牙实时：{url}/live.html")

@@ -5,8 +5,6 @@
     "gyro_thr_dps": 3.0,
     "rel_frac": 0.15,
     "close_sec": 0.05,
-    "min_samples": 8,
-    "pre_sec": 0.2,
-    "post_sec": 0.2
+    "min_samples": 8
   }
 }
