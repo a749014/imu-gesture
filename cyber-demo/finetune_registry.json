@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "adapters": {
+    "asdeep_adapter:Adapter": {
+      "finetuner": "finetune.models.asdeep_ft:FusionFinetuner",
+      "input_mode": "parity",
+      "fallback": "direct"
+    },
+    "dxz_adapter:Adapter": {
+      "finetuner": "finetune.models.dxz_ft:MoEFinetuner",
+      "input_mode": "parity",
+      "fallback": "direct"
+    },
+    "dyc_adapter:Adapter": {
+      "finetuner": "finetune.models.dyc_ft:EnsembleFinetuner",
+      "input_mode": "parity",
+      "fallback": "direct"
+    },
+    "lqc_adapter:Adapter": {
+      "finetuner": "finetune.models.lqc_ft:TCNLSTMFineTuner",
+      "input_mode": "parity",
+      "fallback": "direct"
+    },
+    "syf_adapter:Adapter": {
+      "finetuner": "finetune.models.syf_ft:MiniRocketFineTuner",
+      "input_mode": "parity",
+      "fallback": "direct"
+    }
+  }
+}

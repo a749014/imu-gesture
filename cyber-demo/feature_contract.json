@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "window": 400,
+  "fs": 200.0,
+  "units": {
+    "lin_acc": "g",
+    "gyro": "deg/s",
+    "angle_rel": "deg"
+  },
+  "channels": {
+    "lin_acc_x": {
+      "file": ["seq_lin_acc", "seq_linear_acc", "seq_acc"],
+      "pattern": ["lin_acc_x_{i:04d}", "linear_acc_x_{i:04d}", "acc_x_{i:04d}"]
+    },
+    "lin_acc_y": {
+      "file": ["seq_lin_acc", "seq_linear_acc", "seq_acc"],
+      "pattern": ["lin_acc_y_{i:04d}", "linear_acc_y_{i:04d}", "acc_y_{i:04d}"]
+    },
+    "lin_acc_z": {
+      "file": ["seq_lin_acc", "seq_linear_acc", "seq_acc"],
+      "pattern": ["lin_acc_z_{i:04d}", "linear_acc_z_{i:04d}", "acc_z_{i:04d}"]
+    },
+    "gyro_x": {
+      "file": ["seq_gyro", "seq_gyroscope"],
+      "pattern": ["gyro_x_{i:04d}", "gyro_x_{i:04d}"]
+    },
+    "gyro_y": {
+      "file": ["seq_gyro", "seq_gyroscope"],
+      "pattern": ["gyro_y_{i:04d}", "gyro_y_{i:04d}"]
+    },
+    "gyro_z": {
+      "file": ["seq_gyro", "seq_gyroscope"],
+      "pattern": ["gyro_z_{i:04d}", "gyro_z_{i:04d}"]
+    },
+    "angle_rel_x": {
+      "file": ["seq_angle_rel", "seq_angle"],
+      "pattern": ["angle_rel_x_{i:04d}", "angle_x_{i:04d}"]
+    },
+    "angle_rel_y": {
+      "file": ["seq_angle_rel", "seq_angle"],
+      "pattern": ["angle_rel_y_{i:04d}", "angle_y_{i:04d}"]
+    },
+    "angle_rel_z": {
+      "file": ["seq_angle_rel", "seq_angle"],
+      "pattern": ["angle_rel_z_{i:04d}", "angle_z_{i:04d}"]
+    },
+    "lin_acc_mag": {
+      "file": ["seq_magnitude", "seq_mag"],
+      "pattern": ["lin_acc_mag_{i:04d}", "acc_mag_{i:04d}"]
+    },
+    "gyro_mag": {
+      "file": ["seq_magnitude", "seq_mag"],
+      "pattern": ["gyro_mag_{i:04d}", "gyro_mag_{i:04d}"]
+    },
+    "axis_proj": {
+      "file": ["seq_axis_projection", "seq_axis"],
+      "pattern": ["axis_proj_{i:04d}", "axis_proj_{i:04d}"]
+    },
+    "jerk_x": {
+      "file": ["seq_jerk"],
+      "pattern": ["jerk_x_{i:04d}"]
+    },
+    "jerk_y": {
+      "file": ["seq_jerk"],
+      "pattern": ["jerk_y_{i:04d}"]
+    },
+    "jerk_z": {
+      "file": ["seq_jerk"],
+      "pattern": ["jerk_z_{i:04d}"]
+    },
+    "jerk_mag": {
+      "file": ["seq_jerk"],
+      "pattern": ["jerk_mag_{i:04d}"]
+    },
+    "gyro_rate_x": {
+      "file": ["seq_gyro_rate", "seq_ang_acc"],
+      "pattern": ["gyro_rate_x_{i:04d}", "gyro_rate_x_{i:04d}"]
+    },
+    "gyro_rate_y": {
+      "file": ["seq_gyro_rate", "seq_ang_acc"],
+      "pattern": ["gyro_rate_y_{i:04d}", "gyro_rate_y_{i:04d}"]
+    },
+    "gyro_rate_z": {
+      "file": ["seq_gyro_rate", "seq_ang_acc"],
+      "pattern": ["gyro_rate_z_{i:04d}", "gyro_rate_z_{i:04d}"]
+    },
+    "gyro_rate_mag": {
+      "file": ["seq_gyro_rate", "seq_ang_acc"],
+      "pattern": ["gyro_rate_mag_{i:04d}", "gyro_rate_mag_{i:04d}"]
+    }
+  },
+  "required_channels": [
+    "lin_acc_x",
+    "lin_acc_y",
+    "lin_acc_z",
+    "gyro_x",
+    "gyro_y",
+    "gyro_z"
+  ],
+  "masks": {
+    "active": {
+      "file": ["seq_masks"],
+      "pattern": ["active_mask_{i:04d}"]
+    },
+    "loss": {
+      "file": ["seq_masks"],
+      "pattern": ["loss_mask_{i:04d}"]
+    }
+  },
+  "global_files": [
+    "global_scalars",
+    "global_events",
+    "global_stage4"
+  ],
+  "notes": "One row = one 400-point window. Sequence columns use a 4-digit sample suffix; global files hold one scalar per window. The source layer is the only place that knows this layout."
+}

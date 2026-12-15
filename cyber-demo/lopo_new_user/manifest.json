@@ -1,0 +1,257 @@
+{
+  "schema_version": 1,
+  "created_at": "2026-12-15T14:29:39",
+  "purpose": "leave-one-person-out held-out test fold from data_new_user.csv",
+  "input_csv": "/home/arisa/Desktop/engineering_tofirst/夜间赛车场_七模型_Demo/cyber-demo/data_new_user.csv",
+  "cleaned_csv": "cleaned_new_user.csv",
+  "features_dir": "features",
+  "window": {
+    "samples": 400,
+    "fs_hz": 200.0,
+    "seconds": 2.0
+  },
+  "units": {
+    "canonical_windows": "lin_acc m/s^2, gyro rad/s",
+    "features_csv": "lin_acc g, gyro deg/s, angle_rel deg"
+  },
+  "labels": {
+    "1": "向上滑",
+    "2": "向下滑",
+    "3": "顺时针画圈",
+    "4": "逆时针画圈",
+    "5": "双击",
+    "6": "单击",
+    "7": "向左滑",
+    "8": "向右滑",
+    "9": "连续左右滑",
+    "10": "无动作"
+  },
+  "n_windows": 52,
+  "class_counts": {
+    "1": 7,
+    "2": 5,
+    "3": 5,
+    "4": 5,
+    "5": 5,
+    "6": 5,
+    "7": 5,
+    "8": 5,
+    "9": 5,
+    "10": 5
+  },
+  "shared": {
+    "file": "windows_400x6.npz",
+    "windows_shape": [
+      52,
+      400,
+      6
+    ],
+    "angles_shape": [
+      52,
+      400,
+      3
+    ],
+    "keys": [
+      "active_mask",
+      "angles_deg",
+      "fs",
+      "group_id",
+      "labels",
+      "loss_mask",
+      "movement_id",
+      "valid",
+      "windows"
+    ]
+  },
+  "models": {
+    "asdeep_fusion": {
+      "model_ids": [
+        "asdeep_fusion"
+      ],
+      "features_dir": "asdeep/features",
+      "files": [
+        "global_events.csv",
+        "global_scalars.csv",
+        "global_stage4.csv",
+        "seq_angle_rel.csv",
+        "seq_axis_projection.csv",
+        "seq_gyro.csv",
+        "seq_gyro_rate.csv",
+        "seq_jerk.csv",
+        "seq_lin_acc.csv",
+        "seq_magnitude.csv",
+        "seq_masks.csv"
+      ],
+      "note": "consumed directly by imu_gesture.predict_features --features"
+    },
+    "dxz": {
+      "model_ids": [
+        "dxz_seqonly",
+        "dxz_random"
+      ],
+      "features_dir": "dxz/features",
+      "files": [
+        "global_events.csv",
+        "global_scalars.csv",
+        "global_stage4.csv",
+        "seq_angle_rel.csv",
+        "seq_axis_projection.csv",
+        "seq_gyro.csv",
+        "seq_gyro_rate.csv",
+        "seq_jerk.csv",
+        "seq_lin_acc.csv",
+        "seq_magnitude.csv",
+        "seq_masks.csv",
+        "new_user_windows.npz",
+        "npz/",
+        "windows.csv"
+      ],
+      "windows_shape": [
+        52,
+        11,
+        400
+      ],
+      "channel_order": [
+        "lin_acc_x",
+        "lin_acc_y",
+        "lin_acc_z",
+        "gyro_x",
+        "gyro_y",
+        "gyro_z",
+        "lin_acc_mag",
+        "gyro_mag",
+        "axis_proj",
+        "jerk_mag",
+        "gyro_rate_mag"
+      ],
+      "note": "infer.py --data points at dxz/features; adapter parity uses new_user_windows.npz"
+    },
+    "dyc_a9": {
+      "model_ids": [
+        "dyc_a9"
+      ],
+      "files": [
+        "cleaned_new_user.csv",
+        "new_user_windows.npz",
+        "new_user_seq9ch_raw.npz"
+      ],
+      "windows_shape": [
+        52,
+        400,
+        6
+      ],
+      "seq9_shape": [
+        52,
+        9,
+        400
+      ],
+      "channel_order_9ch": [
+        "acc_x_ms2",
+        "acc_y_ms2",
+        "acc_z_ms2",
+        "gyro_x_rads",
+        "gyro_y_rads",
+        "gyro_z_rads",
+        "angle_rel_x_deg",
+        "angle_rel_y_deg",
+        "angle_rel_z_deg"
+      ],
+      "note": "engine/adapter expect (400,6) m/s^2+rad/s windows; 9-ch NPZ is pre-normalization"
+    },
+    "lqc_tcnlstm": {
+      "model_ids": [
+        "lqc_tcnlstm"
+      ],
+      "files": [
+        "new_user_seq20ch.npz"
+      ],
+      "seq_shape": [
+        52,
+        20,
+        400
+      ],
+      "valid_shape": [
+        52,
+        400
+      ],
+      "channel_order": [
+        "lin_acc_x",
+        "lin_acc_y",
+        "lin_acc_z",
+        "gyro_x",
+        "gyro_y",
+        "gyro_z",
+        "angle_rel_x",
+        "angle_rel_y",
+        "angle_rel_z",
+        "lin_acc_mag",
+        "gyro_mag",
+        "axis_proj",
+        "jerk_x",
+        "jerk_y",
+        "jerk_z",
+        "jerk_mag",
+        "gyro_rate_x",
+        "gyro_rate_y",
+        "gyro_rate_z",
+        "gyro_rate_mag"
+      ],
+      "note": "raw 20 channels before norm_stats.npz standardization; adapter does that internally"
+    },
+    "syf_minirocket": {
+      "model_ids": [
+        "syf_minirocket"
+      ],
+      "features_dir": "syf/features",
+      "files": [
+        "global_events.csv",
+        "global_scalars.csv",
+        "global_stage4.csv",
+        "seq_angle_rel.csv",
+        "seq_axis_projection.csv",
+        "seq_gyro.csv",
+        "seq_gyro_rate.csv",
+        "seq_jerk.csv",
+        "seq_lin_acc.csv",
+        "seq_magnitude.csv",
+        "seq_masks.csv",
+        "new_user_signals4ch.npz"
+      ],
+      "signals_shape": [
+        52,
+        4,
+        400
+      ],
+      "channel_order": [
+        "lin_acc_x",
+        "lin_acc_z",
+        "lin_acc_mag",
+        "angle_rel_z"
+      ],
+      "note": "predict.py --features-dir points at syf/features; adapter parity uses signals NPZ"
+    }
+  },
+  "checks": {
+    "all_ok": true,
+    "files": {
+      "windows_400x6.npz": true,
+      "dxz/new_user_windows.npz": true,
+      "dyc/new_user_seq9ch_raw.npz": true,
+      "lqc/new_user_seq20ch.npz": true,
+      "syf/new_user_signals4ch.npz": true
+    },
+    "class_counts": {
+      "1": 7,
+      "2": 5,
+      "3": 5,
+      "4": 5,
+      "5": 5,
+      "6": 5,
+      "7": 5,
+      "8": 5,
+      "9": 5,
+      "10": 5
+    },
+    "n_windows": 52
+  }
+}

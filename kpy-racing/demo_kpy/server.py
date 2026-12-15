@@ -792,42 +792,82 @@ def predict_bundle(zip_path: Path, filename: str) -> dict:
 # Sliding-window vote weighting
 # ---------------------------------------------------------------------------
 # A 2 s window may hold unrelated movement before its start marker or after its
-# end marker. ``extract_window_features`` reports how much of the window motion
-# happens outside the valid activity interval (``outside_motion_ratio``); the
-# vote uses that share to down-weight contaminated windows:
+# end marker. ``extract_window_features`` reports two things about that region:
 #
-#     factor = 1 / (1 + eta * outside_ratio), clipped to [min, 1]
+#   * ``outside_motion_ratio``    - share of the window motion that happens
+#                                   outside the valid activity interval;
+#   * ``outside_motion_strength`` - normalised intensity (mean |a| / 95th pct
+#                                   + mean |w| / 95th pct) of that outside
+#                                   motion, i.e. how violent it is.
 #
-# ``eta`` controls how fast the weight decays and ``min`` keeps a strongly
-# contaminated window from being silenced completely.
+# Both penalise the window's vote, so a window whose biggest and most intense
+# movement lies outside the start/end markers (accidental bumps, table lift,
+# fidgeting) cannot outvote a window dominated by the actual gesture:
+#
+#     penalty = 1 + eta * outside_ratio            (contamination share)
+#             + eta_s * outside_strength / ref     (outside intensity)
+#     factor  = 1 / penalty, clipped to [min, 1]
+#
+# ``eta`` / ``eta_s`` control how fast the weight decays and ``min`` keeps a
+# strongly contaminated window from being silenced completely.
 OUTSIDE_VOTE_ETA = 4.0
+OUTSIDE_VOTE_STRENGTH_ETA = 2.0
+OUTSIDE_VOTE_STRENGTH_REF = 1.0
 OUTSIDE_VOTE_MIN_FACTOR = 0.2
 
 
-def outside_vote_factor(outside_ratio) -> float:
-    """Map the out-of-interval motion share to a vote-weight multiplier.
+def outside_vote_factor(outside_ratio, outside_strength=None) -> float:
+    """Map out-of-interval motion share and intensity to a vote multiplier.
+
+    Two independent signals from the same window are fused into one decay:
+    how much of the motion falls outside the start/end markers
+    (``outside_ratio``) and how strong that outside motion is
+    (``outside_strength``, already normalised by ``extract_window_features``).
+    Either signal alone already lowers the weight; both together lower it the
+    most. The resulting multiplier is never below
+    ``OUTSIDE_VOTE_MIN_FACTOR`` so a slightly contaminated window still
+    contributes.
 
     Parameters:
         outside_ratio: Share of the window motion that happens outside the
             valid activity interval, in ``0..1``; ``None`` or a non-numeric
-            value means "unknown" and is treated as uncontaminated.
+            value means "unknown" and contributes no share penalty.
+        outside_strength: Normalised intensity of the out-of-interval motion
+            (acceleration ratio + angular-velocity ratio, ~``0..2`` for real
+            data). ``None`` / non-finite values are treated as zero.
 
     Returns:
-        Multiplier in ``[OUTSIDE_VOTE_MIN_FACTOR, 1.0]``. 1.0 means the whole
-        window motion lies inside the interval, i.e. no penalty.
+        Multiplier in ``[OUTSIDE_VOTE_MIN_FACTOR, 1.0]``. 1.0 means no outside
+        motion was detected, i.e. no penalty.
 
     Example:
-        outside_vote_factor(0.0)   # 1.0
-        outside_vote_factor(0.5)   # 0.333...
+        outside_vote_factor(0.0, 0.0)    # 1.0  (clean window)
+        outside_vote_factor(0.5, 0.0)    # 0.333... (half the motion outside)
+        outside_vote_factor(0.0, 1.0)    # 0.333... (all motion outside, intense)
     """
     try:
         ratio = float(outside_ratio or 0.0)
     except (TypeError, ValueError):
-        return 1.0
+        ratio = 0.0
     if not np.isfinite(ratio) or ratio <= 0.0:
-        return 1.0
+        ratio = 0.0
     ratio = min(1.0, ratio)
-    factor = 1.0 / (1.0 + OUTSIDE_VOTE_ETA * ratio)
+
+    try:
+        strength = float(outside_strength or 0.0)
+    except (TypeError, ValueError):
+        strength = 0.0
+    if not np.isfinite(strength) or strength <= 0.0:
+        strength = 0.0
+
+    if ratio <= 0.0 and strength <= 0.0:
+        return 1.0
+    penalty = (
+        1.0
+        + OUTSIDE_VOTE_ETA * ratio
+        + OUTSIDE_VOTE_STRENGTH_ETA * strength / OUTSIDE_VOTE_STRENGTH_REF
+    )
+    factor = 1.0 / penalty
     return float(max(OUTSIDE_VOTE_MIN_FACTOR, factor))
 
 
@@ -1290,9 +1330,11 @@ class LiveInferenceEngine:
         the detected motion, reduced when unrelated movement before the start
         marker or after the end marker is strong. Windows that mostly hold
         quiet data or unrelated movement therefore cannot outvote windows that
-        hold the actual gesture. Ties are broken by the summed weighted
-        probability, and the reported confidence is the weighted mean
-        probability of the winning class.
+        hold the actual gesture. The out-of-interval penalty weighs both the
+        share of outside motion and its intensity (acceleration / angular
+        velocity), see :func:`outside_vote_factor`. Ties are broken by the
+        summed weighted probability, and the reported confidence is the
+        weighted mean probability of the winning class.
 
         Parameters:
             job: Gate job dict holding the confirmed gesture.
@@ -1313,7 +1355,10 @@ class LiveInferenceEngine:
         weights = np.asarray(
             [
                 max(0.0, float(d.get("active_ratio") or 0.0))
-                * outside_vote_factor(d.get("outside_motion_ratio"))
+                * outside_vote_factor(
+                    d.get("outside_motion_ratio"),
+                    d.get("outside_motion_strength"),
+                )
                 for d in slides
             ],
             dtype=float,
@@ -1322,7 +1367,13 @@ class LiveInferenceEngine:
             # No activity-mask information: keep the out-of-interval penalty
             # and give every remaining window one equal vote.
             weights = np.asarray(
-                [outside_vote_factor(d.get("outside_motion_ratio")) for d in slides],
+                [
+                    outside_vote_factor(
+                        d.get("outside_motion_ratio"),
+                        d.get("outside_motion_strength"),
+                    )
+                    for d in slides
+                ],
                 dtype=float,
             )
         votes = np.zeros(n_cls, dtype=float)
@@ -1417,6 +1468,7 @@ class LiveInferenceEngine:
                     "confidence": d["confidence"],
                     "active_ratio": d.get("active_ratio"),
                     "outside_motion_ratio": d.get("outside_motion_ratio"),
+                    "outside_motion_strength": d.get("outside_motion_strength"),
                     "vote_weight": round(float(weight), 4),
                 }
                 for d, weight in zip(slides, weights)
@@ -1487,11 +1539,12 @@ class LiveInferenceEngine:
             )
             weight = float(win.get("active_ratio") or 0.0)
             outside = float(win.get("outside_motion_ratio") or 0.0)
+            outside_strength = float(win.get("outside_motion_strength") or 0.0)
             vote_weight = win.get("vote_weight")
             if vote_weight is None:
                 # Single-window mode has no vote; show the effective weight
                 # that the vote mode would have used.
-                vote_weight = weight * outside_vote_factor(outside)
+                vote_weight = weight * outside_vote_factor(outside, outside_strength)
             lines.append(
                 f"  vote {slot}/{len(windows)}"
                 f" window={span}"
@@ -1499,6 +1552,7 @@ class LiveInferenceEngine:
                 f" conf={float(win.get('confidence') or 0.0):.3f}"
                 f" act={weight:.2f}"
                 f" out={outside:.2f}"
+                f" outS={outside_strength:.2f}"
                 f" w={float(vote_weight):.2f}"
             )
         if mode == "slide_vote":

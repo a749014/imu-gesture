@@ -68,7 +68,7 @@ HTTP 服务 + 实时推理引擎 + 三组阈值管理。所有状态放在单例
 | `ensure_*_default_backup() -> dict` | 读取/创建/升级 `*.default.json` 初始值备份（永不覆盖已有完整键） |
 | `load_saved_*()` / `save_*(...)` | 读取 / 持久化 `config/*.json` |
 | `active_payload() / gate_payload() / motion_payload()` | 组装给前端的 “当前值 / 初始值 / 已保存值 / 路径” 字段快照 |
-| `outside_vote_factor(outside_ratio) -> float` | 窗口外运动占比 → 投票权重衰减 `1/(1+4·r)`，下限 0.2 |
+| `outside_vote_factor(outside_ratio, outside_strength=None) -> float` | 窗口外运动 → 投票权重衰减 `1/(1+4·r+2·s)`，下限 0.2；`r`=段外运动占比，`s`=段外运动强度（加速度/角速度） |
 | `json_bytes(data) -> bytes` | 紧凑 UTF-8 JSON 序列化 |
 
 阈值边界常量：`ACTIVE_BOUNDS`（5 项）、`GATE_BOUNDS`（15 项，`DetectorConfig` 可调子集）、`MOTION_BOUNDS`（4 项）。
@@ -120,6 +120,8 @@ start_score, end_score, gate_end_reason, window_mode,
 slide_count, slide_step_s, slide_votes, slide_vote_counts,
 slide_vote_share, slide_windows[], active_ratio, outside_motion_ratio
 ```
+
+`slide_windows[]` 每项另含 `outside_motion_strength`（段外运动强度）与 `vote_weight`；投票权重 = `active_ratio × outside_vote_factor(outside_motion_ratio, outside_motion_strength)`，即**运动段（起始/终止标志之间）之外加速度/角速度越大，该窗口权重越低**。
 
 ### HTTP 路由
 
