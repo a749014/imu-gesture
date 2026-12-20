@@ -15,6 +15,9 @@ class Registry:
         self.config = config or json.loads((ROOT / 'models.json').read_text(encoding='utf-8-sig'))
         self.default = self.config['default']
         self.cache = {}
+        # Adapter / engine instances kept next to the predict closures so the
+        # demo server can post-process them (e.g. torch.compile swapping).
+        self.adapters = {}
         self.lock = RLock()
 
     def load(self, model_id):
@@ -46,7 +49,24 @@ class Registry:
                 return result
             predict(np.zeros((400, 6), dtype=np.float32))
             self.cache[model_id] = predict
+            self.adapters[model_id] = model
             return predict
+
+    def get_adapter(self, model_id):
+        """Return the adapter instance behind ``load(model_id)``.
+
+        Parameters:
+            model_id: Key in ``models.json``.
+
+        Returns:
+            The adapter object (``Adapter`` or checkpoint ``RecognitionEngine``).
+
+        Example:
+            adapter = registry.get_adapter('asdeep_fusion')
+        """
+        self.load(model_id)
+        with self.lock:
+            return self.adapters.get(model_id)
 
     def info(self, model_id):
         spec = self.config['models'][model_id]

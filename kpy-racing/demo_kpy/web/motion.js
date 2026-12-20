@@ -74,9 +74,11 @@ const motionGate = (() => {
    * @returns {void}
    * @example setStatus('等待动作');
    */
+  let lastStatusRaw = '动作门控未启用';
   function setStatus(text) {
+    lastStatusRaw = text;
     const el = document.getElementById('motionState');
-    if (el) el.textContent = text;
+    if (el) el.textContent = window.I18N ? I18N.t(text) : text;
   }
 
   /**
@@ -339,6 +341,7 @@ const motionGate = (() => {
   // Exposed on window as well so other scripts and the console can reach it
   // without relying on global lexical bindings.
   if (typeof window !== 'undefined') window.motionGate = api;
+  if (window.I18N) I18N.onChange(() => setStatus(lastStatusRaw));
   setStatus('动作门控未启用');
   return api;
 })();

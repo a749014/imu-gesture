@@ -107,8 +107,8 @@ const S = {
   firstHex: '',
   tSynth: 0,
   lastNotifyAt: 0,
-  rate: 200,
-  rateEst: 200,
+  rate: 100,
+  rateEst: 100,
   out: [],
   wave: [],
   nWindows: 0,
@@ -122,6 +122,7 @@ const S = {
   step: 0.1,
   threshold: 0.55,
   gravityMode: 'auto',
+  windowNorm: false,
   active: null,
   gate: null,
   motion: null,
@@ -138,10 +139,10 @@ async function init() {
   await Promise.all([loadHealth(), loadModelInfo(), loadLiveConfig()]);
   if (!navigator.bluetooth) {
     showServerBleBox(true);
-    diagNote('当前浏览器不支持 Web Bluetooth；连接时将自动改用服务端蓝牙组件 BWT901BLE5.0_python_sdk。');
+    diagNote(I18N.t('当前浏览器不支持 Web Bluetooth；连接时将自动改用服务端蓝牙组件 BWT901BLE5.0_python_sdk。'));
   } else if (!window.isSecureContext) {
     showServerBleBox(true);
-    diagNote('当前页面不是安全上下文；Web Bluetooth 不可用，连接时将自动改用服务端蓝牙组件 BWT901BLE5.0_python_sdk。');
+    diagNote(I18N.t('当前页面不是安全上下文；Web Bluetooth 不可用，连接时将自动改用服务端蓝牙组件 BWT901BLE5.0_python_sdk。'));
   }
   window.addEventListener('beforeunload', () => {
     try {
@@ -160,10 +161,10 @@ async function loadHealth() {
   try {
     const res = await fetch('/api/health');
     const data = await res.json();
-    $('srvText').textContent = data.ok ? '模型服务已连接' : '模型服务异常';
+    $('srvText').textContent = I18N.t(data.ok ? '模型服务已连接' : '模型服务异常');
     $('srvText').style.color = data.ok ? 'var(--accent)' : 'var(--bad)';
   } catch {
-    $('srvText').textContent = '服务连接失败';
+    $('srvText').textContent = I18N.t('服务连接失败');
     $('srvText').style.color = 'var(--bad)';
   }
 }
@@ -172,17 +173,17 @@ async function loadModelInfo() {
   try {
     const res = await fetch('/api/model_info');
     const info = await res.json();
-    if (!info.ok) throw new Error('模型信息读取失败');
+    if (!info.ok) throw new Error(I18N.t('模型信息读取失败'));
     const m = info.metrics || {};
     S.classes = info.classes || [];
     $('testAcc').textContent = m.test_accuracy == null ? '—' : `${(m.test_accuracy * 100).toFixed(2)}%`;
     $('testF1').textContent = m.test_macro_f1 == null ? '—' : m.test_macro_f1.toFixed(4);
     $('classTotal').textContent = String(S.classes.length || 10);
     $('modelDevice').textContent = String(info.device || '—').toUpperCase();
-    $('modelBadge').textContent = `已加载 · ${String(info.device || 'CPU').toUpperCase()}`;
+    $('modelBadge').textContent = I18N.t('已加载 · {dev}', { dev: String(info.device || 'CPU').toUpperCase() });
   } catch (err) {
-    $('modelBadge').textContent = '读取失败';
-    toast(err.message || '模型信息不可用');
+    $('modelBadge').textContent = I18N.t('读取失败');
+    toast(err.message || I18N.t('模型信息不可用'));
   }
 }
 
@@ -194,9 +195,13 @@ async function loadLiveConfig() {
     S.step = Number(cfg.step_sec) || 0.1;
     S.threshold = Number(cfg.threshold) || 0.55;
     S.gravityMode = cfg.gravity_by || 'auto';
+    S.windowNorm = Boolean(cfg.window_norm);
     if (document.activeElement !== $('stepInput')) $('stepInput').value = S.step.toFixed(2);
     if (document.activeElement !== $('confInput')) $('confInput').value = S.threshold.toFixed(2);
     $('gravMode').value = S.gravityMode;
+    if ($('windowNorm') && document.activeElement !== $('windowNorm')) {
+      $('windowNorm').checked = S.windowNorm;
+    }
     updateStepLabels(S.step);
     applyActivePayload(cfg);
     applyGatePayload(cfg);
@@ -211,46 +216,47 @@ function bindControls() {
   $('connectBtn').addEventListener('click', connectBLE);
   $('simBtn').addEventListener('click', startSimulation);
   $('rateBtn').addEventListener('click', () => {
-    sendOutputRate(true).catch((err) => showError(`设置速率失败：${err.message}`));
+    sendOutputRate(true).catch((err) => showError(I18N.t('设置速率失败：{msg}', { msg: err.message })));
   });
   $('saveBtn').addEventListener('click', () => {
-    saveSettings().catch((err) => showError(`保存设置失败：${err.message}`));
+    saveSettings().catch((err) => showError(I18N.t('保存设置失败：{msg}', { msg: err.message })));
   });
   $('pauseBtn').addEventListener('click', togglePause);
   $('stopBtn').addEventListener('click', () => stopAll(true));
   $('clearLog').addEventListener('click', () => {
-    $('logList').innerHTML = '<div class="log-empty">每次完成“落桌—动作—抬指”流程后生成一条记录。</div>';
+    $('logList').innerHTML = '<div class="log-empty">' + I18N.t('每次完成“落桌—动作—抬指”流程后生成一条记录。') + '</div>';
   });
   $('stepInput').addEventListener('input', scheduleConfig);
   $('confInput').addEventListener('input', scheduleConfig);
   $('gravMode').addEventListener('change', scheduleConfig);
+  if ($('windowNorm')) $('windowNorm').addEventListener('change', scheduleConfig);
   $('actApplyBtn').addEventListener('click', () => {
-    pushActive(false).catch((err) => showError(`临时应用失败：${err.message}`));
+    pushActive(false).catch((err) => showError(I18N.t('临时应用失败：{msg}', { msg: err.message })));
   });
   $('actSaveBtn').addEventListener('click', () => {
-    pushActive(true).catch((err) => showError(`永久保存失败：${err.message}`));
+    pushActive(true).catch((err) => showError(I18N.t('永久保存失败：{msg}', { msg: err.message })));
   });
   $('actResetBtn').addEventListener('click', () => {
-    resetActive().catch((err) => showError(`恢复初始值失败：${err.message}`));
+    resetActive().catch((err) => showError(I18N.t('恢复初始值失败：{msg}', { msg: err.message })));
   });
   $('gateApplyBtn').addEventListener('click', () => {
-    pushGate(false).catch((err) => showError(`门控临时应用失败：${err.message}`));
+    pushGate(false).catch((err) => showError(I18N.t('门控临时应用失败：{msg}', { msg: err.message })));
   });
   $('gateSaveBtn').addEventListener('click', () => {
-    pushGate(true).catch((err) => showError(`门控永久保存失败：${err.message}`));
+    pushGate(true).catch((err) => showError(I18N.t('门控永久保存失败：{msg}', { msg: err.message })));
   });
   $('gateResetBtn').addEventListener('click', () => {
-    resetGate().catch((err) => showError(`门控恢复失败：${err.message}`));
+    resetGate().catch((err) => showError(I18N.t('门控恢复失败：{msg}', { msg: err.message })));
   });
   $('gateEnabled').addEventListener('change', () => {
     // Window cropping is inert while the gate is off, so keep both switches in
     // the state the client-side motion gate expects (both off -> gate active).
     $('windowEnabled').checked = $('gateEnabled').checked;
     syncGateToggles();
-    pushGate(false).catch((err) => showError(`切换门控失败：${err.message}`));
+    pushGate(false).catch((err) => showError(I18N.t('切换门控失败：{msg}', { msg: err.message })));
   });
   $('windowEnabled').addEventListener('change', () => {
-    pushGate(false).catch((err) => showError(`切换窗口失败：${err.message}`));
+    pushGate(false).catch((err) => showError(I18N.t('切换窗口失败：{msg}', { msg: err.message })));
   });
   // Browser-side motion gate thresholds (see web/motion.js).
   for (const id of ['mgQuiet', 'mgMove', 'mgHigh', 'mgLead']) {
@@ -260,35 +266,36 @@ function bindControls() {
   applyMotionConfig();
   if ($('motionApplyBtn')) {
     $('motionApplyBtn').addEventListener('click', () => {
-      pushMotion(false).catch((err) => showError(`动作门控临时应用失败：${err.message}`));
+      pushMotion(false).catch((err) => showError(I18N.t('动作门控临时应用失败：{msg}', { msg: err.message })));
     });
   }
   if ($('motionSaveBtn')) {
     $('motionSaveBtn').addEventListener('click', () => {
-      pushMotion(true).catch((err) => showError(`动作门控永久保存失败：${err.message}`));
+      pushMotion(true).catch((err) => showError(I18N.t('动作门控永久保存失败：{msg}', { msg: err.message })));
     });
   }
   if ($('motionResetBtn')) {
     $('motionResetBtn').addEventListener('click', () => {
-      resetMotion().catch((err) => showError(`动作门控恢复初始值失败：${err.message}`));
+      resetMotion().catch((err) => showError(I18N.t('动作门控恢复初始值失败：{msg}', { msg: err.message })));
     });
   }
   $('outRate').addEventListener('change', () => {
     S.rate = Number($('outRate').value) === 10 ? 200 : 100;
-    diagNote(`速率下拉框已切换为 ${S.rate} Hz，点“设为 ${S.rate} Hz”写入设备。`);
+    $('rateBtn').textContent = I18N.t('设为 {rate} Hz', { rate: S.rate });
+    diagNote(I18N.t('速率下拉框已切换为 {rate} Hz，点“设为 {rate} Hz”写入设备。', { rate: S.rate }));
   });
   $('accRange').addEventListener('change', () => {
-    diagNote(`加速度量程改为 ±${$('accRange').value} g，请确认与设备设置一致。`);
+    diagNote(I18N.t('加速度量程改为 ±{v} g，请确认与设备设置一致。', { v: $('accRange').value }));
   });
   $('gyroRange').addEventListener('change', () => {
-    diagNote(`角速度量程改为 ±${$('gyroRange').value} °/s，请确认与设备设置一致。`);
+    diagNote(I18N.t('角速度量程改为 ±{v} °/s，请确认与设备设置一致。', { v: $('gyroRange').value }));
   });
 }
 
 function updateStepLabels(step) {
   const text = `${Number(step).toFixed(2)} s`;
   $('heroStep').textContent = text;
-  $('stepStat').textContent = text;
+  // stepStat shows the classification window. Only heroStep shows the sliding step.
 }
 
 /* --------------------- activity (start/end) thresholds --------------------- */
@@ -313,7 +320,7 @@ function readActiveInputs() {
     min_samples: Number($('actMinSamples').value),
   };
   for (const [key, value] of Object.entries(values)) {
-    if (!Number.isFinite(value)) throw new Error(`阈值 ${key} 不是有效数字`);
+    if (!Number.isFinite(value)) throw new Error(I18N.t('阈值 {key} 不是有效数字', { key }));
   }
   return values;
 }
@@ -325,6 +332,7 @@ function describeActive(active) {
 
 function applyActivePayload(res) {
   if (!res) return;
+  S.activeRes = res;
   if (res.active) {
     S.active = res.active;
     fillActiveInputs(res.active);
@@ -332,31 +340,31 @@ function applyActivePayload(res) {
   const note = $('activeNote');
   if (!note) return;
   const saved = res.active_saved;
-  const parts = [`生效：${describeActive(res.active)}`];
+  const parts = [I18N.t('生效：{v}', { v: describeActive(res.active) })];
   if (saved && JSON.stringify(saved) === JSON.stringify(res.active)) {
-    parts.push('已永久保存');
+    parts.push(I18N.t('已永久保存'));
   } else if (saved) {
-    parts.push(`已保存值：${describeActive(saved)}`);
-    parts.push('当前为临时值');
+    parts.push(I18N.t('已保存值：{v}', { v: describeActive(saved) }));
+    parts.push(I18N.t('当前为临时值'));
   } else {
-    parts.push('尚未永久保存（重启后回到初始值）');
+    parts.push(I18N.t('尚未永久保存（重启后回到初始值）'));
   }
-  parts.push(`文件：${res.active_path || 'config/active_thresholds.json'}`);
-  note.textContent = parts.join('；');
+  parts.push(I18N.t('文件：{p}', { p: res.active_path || 'config/active_thresholds.json' }));
+  note.textContent = parts.join(I18N.t('；'));
 }
 
 async function pushActive(persist) {
   const res = await postJSON('/api/live/config', { active: readActiveInputs(), persist });
-  if (!res.ok) throw new Error(res.error || '阈值更新失败');
+  if (!res.ok) throw new Error(res.error || I18N.t('阈值更新失败'));
   applyActivePayload(res);
-  toast(persist ? '活动段阈值已永久保存' : '活动段阈值已临时应用');
+  toast(I18N.t(persist ? '活动段阈值已永久保存' : '活动段阈值已临时应用'));
 }
 
 async function resetActive() {
   const res = await postJSON('/api/live/config', { active_reset: true, persist: true });
-  if (!res.ok) throw new Error(res.error || '恢复初始值失败');
+  if (!res.ok) throw new Error(res.error || I18N.t('恢复初始值失败'));
   applyActivePayload(res);
-  toast('已恢复初始阈值并保存');
+  toast(I18N.t('已恢复初始阈值并保存'));
 }
 
 /* ----------------------- start/end gate thresholds ----------------------- */
@@ -396,22 +404,29 @@ function readGateInputs() {
   const values = {};
   for (const [id, [key]] of Object.entries(GATE_FIELDS)) {
     const value = Number($(id).value);
-    if (!Number.isFinite(value)) throw new Error(`门控参数 ${key} 不是有效数字`);
+    if (!Number.isFinite(value)) throw new Error(I18N.t('门控参数 {key} 不是有效数字', { key }));
     values[key] = value;
   }
   if (values.min_gesture_sec >= values.max_gesture_sec) {
-    throw new Error('最短手势必须小于最长手势');
+    throw new Error(I18N.t('最短手势必须小于最长手势'));
   }
   return values;
 }
 
 function describeGate(gate) {
   if (!gate) return '—';
-  return `落桌 ${Number(gate.impact_peak_min_g).toFixed(2)} g · 半高宽 ${(Number(gate.impact_width_max_sec) * 1000).toFixed(0)} ms · 持续 ${Number(gate.persist_sec).toFixed(2)} s · 静息 ${Number(gate.end_confirm_sec).toFixed(2)} s · 合并 ${Number(gate.merge_window_sec).toFixed(2)} s`;
+  return I18N.t('落桌 {peak} g · 半高宽 {width} ms · 持续 {persist} s · 静息 {end} s · 合并 {merge} s', {
+    peak: Number(gate.impact_peak_min_g).toFixed(2),
+    width: (Number(gate.impact_width_max_sec) * 1000).toFixed(0),
+    persist: Number(gate.persist_sec).toFixed(2),
+    end: Number(gate.end_confirm_sec).toFixed(2),
+    merge: Number(gate.merge_window_sec).toFixed(2),
+  });
 }
 
 function applyGatePayload(res) {
   if (!res) return;
+  S.gateRes = res;
   if (res.gate) {
     S.gate = res.gate;
     fillGateInputs(res.gate);
@@ -425,24 +440,24 @@ function applyGatePayload(res) {
   syncMotionGate(res);
   const note = $('gateNote');
   if (!note) return;
-  const mode = res.gate_enabled
+  const mode = I18N.t(res.gate_enabled
     ? (res.window_enabled ? '门控开启 · 截取起止窗口' : '门控开启 · 2 s 滑窗投票（运动段加权）')
-    : '门控关闭 · 固定滑窗识别';
+    : '门控关闭 · 固定滑窗识别');
   const saved = res.gate_saved;
   const flagsMatch =
     res.gate_saved_enabled === res.gate_enabled &&
     res.gate_saved_window_enabled === res.window_enabled;
-  const parts = [mode, `生效：${describeGate(res.gate)}`];
+  const parts = [mode, I18N.t('生效：{v}', { v: describeGate(res.gate) })];
   if (saved && flagsMatch && JSON.stringify(saved) === JSON.stringify(res.gate)) {
-    parts.push('已永久保存');
+    parts.push(I18N.t('已永久保存'));
   } else if (saved) {
-    parts.push(`已保存值：${describeGate(saved)}`);
-    parts.push('当前为临时值');
+    parts.push(I18N.t('已保存值：{v}', { v: describeGate(saved) }));
+    parts.push(I18N.t('当前为临时值'));
   } else {
-    parts.push('尚未永久保存（重启后回到初始值）');
+    parts.push(I18N.t('尚未永久保存（重启后回到初始值）'));
   }
-  parts.push(`文件：${res.gate_path || 'config/gate_thresholds.json'}`);
-  note.textContent = parts.join('；');
+  parts.push(I18N.t('文件：{p}', { p: res.gate_path || 'config/gate_thresholds.json' }));
+  note.textContent = parts.join(I18N.t('；'));
 }
 
 async function pushGate(persist) {
@@ -452,16 +467,16 @@ async function pushGate(persist) {
     window_enabled: $('windowEnabled').checked,
     persist,
   });
-  if (!res.ok) throw new Error(res.error || '门控更新失败');
+  if (!res.ok) throw new Error(res.error || I18N.t('门控更新失败'));
   applyGatePayload(res);
-  toast(persist ? '起止门控设置已永久保存' : '起止门控设置已临时应用');
+  toast(I18N.t(persist ? '起止门控设置已永久保存' : '起止门控设置已临时应用'));
 }
 
 async function resetGate() {
   const res = await postJSON('/api/live/config', { gate_reset: true, persist: true });
-  if (!res.ok) throw new Error(res.error || '恢复门控初始值失败');
+  if (!res.ok) throw new Error(res.error || I18N.t('恢复门控初始值失败'));
   applyGatePayload(res);
-  toast('已恢复门控初始阈值并保存');
+  toast(I18N.t('已恢复门控初始阈值并保存'));
 }
 
 /* ------------------- client-side motion gate thresholds ------------------- */
@@ -524,7 +539,7 @@ function readMotionInputs() {
   const values = {};
   for (const [id, [key]] of Object.entries(MOTION_FIELDS)) {
     const value = Number($(id).value);
-    if (!Number.isFinite(value) || value < 0) throw new Error(`动作门控参数 ${key} 不是有效数字`);
+    if (!Number.isFinite(value) || value < 0) throw new Error(I18N.t('动作门控参数 {key} 不是有效数字', { key }));
     values[key] = value;
   }
   return values;
@@ -539,7 +554,12 @@ function readMotionInputs() {
  */
 function describeMotion(motion) {
   if (!motion) return '—';
-  return `静止 ${Number(motion.quiet_ms).toFixed(0)} ms · 最长动作 ${Number(motion.max_move_ms).toFixed(0)} ms · 起始持续 ${Number(motion.start_high_ms).toFixed(0)} ms · 提前量 ${Number(motion.min_lead_ms).toFixed(0)} ms`;
+  return I18N.t('静止 {quiet} ms · 最长动作 {move} ms · 起始持续 {high} ms · 提前量 {lead} ms', {
+    quiet: Number(motion.quiet_ms).toFixed(0),
+    move: Number(motion.max_move_ms).toFixed(0),
+    high: Number(motion.start_high_ms).toFixed(0),
+    lead: Number(motion.min_lead_ms).toFixed(0),
+  });
 }
 
 /**
@@ -551,22 +571,23 @@ function describeMotion(motion) {
  */
 function applyMotionPayload(res) {
   if (!res || !res.motion) return;
+  S.motionRes = res;
   S.motion = res.motion;
   fillMotionInputs(res.motion);
   applyMotionConfig();
   const note = $('motionNote');
   if (!note) return;
-  const parts = [`生效：${describeMotion(res.motion)}`];
+  const parts = [I18N.t('生效：{v}', { v: describeMotion(res.motion) })];
   if (res.motion_saved && JSON.stringify(res.motion_saved) === JSON.stringify(res.motion)) {
-    parts.push('已永久保存');
+    parts.push(I18N.t('已永久保存'));
   } else if (res.motion_saved) {
-    parts.push(`已保存值：${describeMotion(res.motion_saved)}`);
-    parts.push('当前为临时值');
+    parts.push(I18N.t('已保存值：{v}', { v: describeMotion(res.motion_saved) }));
+    parts.push(I18N.t('当前为临时值'));
   } else {
-    parts.push('尚未永久保存（重启后回到初始值）');
+    parts.push(I18N.t('尚未永久保存（重启后回到初始值）'));
   }
-  parts.push(`文件：${res.motion_path || 'config/motion_thresholds.json'}`);
-  note.textContent = parts.join('；');
+  parts.push(I18N.t('文件：{p}', { p: res.motion_path || 'config/motion_thresholds.json' }));
+  note.textContent = parts.join(I18N.t('；'));
 }
 
 /**
@@ -578,9 +599,9 @@ function applyMotionPayload(res) {
  */
 async function pushMotion(persist) {
   const res = await postJSON('/api/live/config', { motion: readMotionInputs(), persist });
-  if (!res.ok) throw new Error(res.error || '动作门控更新失败');
+  if (!res.ok) throw new Error(res.error || I18N.t('动作门控更新失败'));
   applyMotionPayload(res);
-  toast(persist ? '动作门控阈值已永久保存' : '动作门控阈值已临时应用');
+  toast(I18N.t(persist ? '动作门控阈值已永久保存' : '动作门控阈值已临时应用'));
 }
 
 /**
@@ -592,9 +613,9 @@ async function pushMotion(persist) {
  */
 async function resetMotion() {
   const res = await postJSON('/api/live/config', { motion_reset: true, persist: true });
-  if (!res.ok) throw new Error(res.error || '恢复动作门控初始值失败');
+  if (!res.ok) throw new Error(res.error || I18N.t('恢复动作门控初始值失败'));
   applyMotionPayload(res);
-  toast('已恢复动作门控初始值并保存');
+  toast(I18N.t('已恢复动作门控初始值并保存'));
 }
 
 function scheduleConfig() {
@@ -606,9 +627,11 @@ async function applyConfig() {
   const step = Math.min(1.5, Math.max(0.05, Number($('stepInput').value) || 0.1));
   const threshold = Math.min(0.99, Math.max(0.1, Number($('confInput').value) || 0.55));
   const gravity = $('gravMode').value || 'auto';
+  const windowNorm = $('windowNorm') ? $('windowNorm').checked : false;
   S.step = step;
   S.threshold = threshold;
   S.gravityMode = gravity;
+  S.windowNorm = windowNorm;
   $('stepInput').value = step.toFixed(2);
   $('confInput').value = threshold.toFixed(2);
   updateStepLabels(step);
@@ -617,11 +640,12 @@ async function applyConfig() {
       step_sec: step,
       threshold,
       gravity_by: gravity,
+      window_norm: windowNorm,
     });
-    if (!res.ok) throw new Error(res.error || '配置失败');
-    toast(`已应用：滑窗间隔 ${step.toFixed(2)} s · 阈值 ${threshold.toFixed(2)}`);
+    if (!res.ok) throw new Error(res.error || I18N.t('配置失败'));
+    toast(I18N.t('已应用：滑窗间隔 {step} s · 阈值 {thr} · 逐窗口归一化 {norm}', { step: step.toFixed(2), thr: threshold.toFixed(2), norm: I18N.t(windowNorm ? '开' : '关') }));
   } catch (err) {
-    showError(`配置失败：${err.message}`);
+    showError(I18N.t('配置失败：{msg}', { msg: err.message }));
   }
 }
 
@@ -636,7 +660,7 @@ function showServerBleBox(visible) {
   if (box) box.hidden = !visible;
   if (note) note.hidden = !visible;
   const button = $('connectBtn');
-  if (visible && button) button.textContent = '连接设备（服务端蓝牙）';
+  if (visible && button) button.textContent = I18N.t('连接设备（服务端蓝牙）');
 }
 
 async function connectBLE() {
@@ -658,7 +682,7 @@ async function connectWebBLE() {
   if (S.running) await stopAll(true);
   S.connecting = true;
   setButtons();
-  renderDiag(['正在打开蓝牙设备选择器…'], '请在弹窗中选择 WT9011DCL-BT50');
+  renderDiag([I18N.t('正在打开蓝牙设备选择器…')], I18N.t('请在弹窗中选择 WT9011DCL-BT50'));
 
   try {
     const device = await navigator.bluetooth.requestDevice({
@@ -674,16 +698,16 @@ async function connectWebBLE() {
         server = await device.gatt.connect();
       } catch (err) {
         if (attempt === 2) throw err;
-        renderDiag([`第 ${attempt} 次连接失败：${describeError(err)}`], '1 秒后自动重试…');
+        renderDiag([I18N.t('第 {n} 次连接失败：{err}', { n: attempt, err: describeError(err) })], I18N.t('1 秒后自动重试…'));
         await sleep(1000);
       }
     }
 
     const found = await discover(server);
-    renderDiag(found.rows, `已连接 ${device.name || '(未命名设备)'}，发现 ${found.rows.length} 个特征值`);
+    renderDiag(found.rows, I18N.t('已连接 {name}，发现 {count} 个特征值', { name: device.name || I18N.t('(未命名设备)'), count: found.rows.length }));
     if (!found.notify) {
       showError(
-        '连上了设备，但没有找到可订阅的通知特征。请确认设备是 WT9011DCL-BT50（服务 FFE5 / 通知 FFE4），并把诊断面板内容发给我们。'
+        I18N.t('连上了设备，但没有找到可订阅的通知特征。请确认设备是 WT9011DCL-BT50（服务 FFE5 / 通知 FFE4），并把诊断面板内容发给我们。')
       );
       await disconnectGatt();
       return;
@@ -698,13 +722,14 @@ async function connectWebBLE() {
     try {
       await S.notifyChar.startNotifications();
     } catch (err) {
-      showError(`订阅通知失败：${describeError(err)}`);
+      showError(I18N.t('订阅通知失败：{err}', { err: describeError(err) }));
       await disconnectGatt();
       return;
     }
 
     S.mode = 'ble';
     S.session = makeSession();
+    S.rateAnchor = null; S.arrivalHz = null; S.lastArrival = 0;
     S.raw = new Uint8Array(0);
     S.pending = null;
     S.bytes = 0;
@@ -728,20 +753,8 @@ async function connectWebBLE() {
     updateStatus();
     pushLoop();
 
-    if (S.writeChar) {
-      try {
-        // Some WitMotion BLE modules need a short settle time after the first
-        // notification subscription before accepting configuration writes.
-        await sleep(200);
-        await sendOutputRate(false);
-        diagNote('已发送 200 Hz 输出速率指令；点“保存设置”可写入设备，断电重启后仍生效。');
-      } catch (err) {
-        diagNote(`自动发送 200 Hz 指令失败：${err.message}`);
-      }
-    } else {
-      diagNote('设备没有可写特征，无法下发速率指令；请用维特 App 预先设为 200 Hz。');
-    }
-    toast('蓝牙已连接，等待手指落桌并完成一次手势…');
+    diagNote(I18N.t('按 {rate} Hz 接收，未写入设备配置。', { rate: S.rate }));
+    toast(I18N.t('蓝牙已连接，等待手指落桌并完成一次手势…'));
   } catch (err) {
     S.running = false;
     S.paused = false;
@@ -767,11 +780,11 @@ async function connectServerBLE() {
   const keyword = (keywordInput && keywordInput.value.trim()) || 'WT';
   renderDiag(
     [
-      '连接方式：服务端蓝牙（BWT901BLE5.0_python_sdk / bleak）',
-      `目标：${address || `名称关键字 “${keyword}”`}`,
-      '浏览器不支持 Web Bluetooth，改由 Python 服务端解析 0x55 0x61 数据帧。',
+      I18N.t('连接方式：服务端蓝牙（BWT901BLE5.0_python_sdk / bleak）'),
+      I18N.t('目标：{target}', { target: address || I18N.t('名称关键字 “{kw}”', { kw: keyword }) }),
+      I18N.t('浏览器不支持 Web Bluetooth，改由 Python 服务端解析 0x55 0x61 数据帧。'),
     ],
-    '正在请求服务端连接…'
+    I18N.t('正在请求服务端连接…')
   );
   try {
     // A previous tab may still own the server-side session; take it over so
@@ -780,15 +793,16 @@ async function connectServerBLE() {
     const res = await postJSON('/api/ble/connect', {
       address: address || null,
       name_keyword: keyword,
+      device_rate: Number($('outRate').value) === 10 ? 200 : 100,
       model_id: $('raceModel').value,
       step_sec: Number($('stepInput').value) || S.step,
       threshold: Number($('confInput').value) || S.threshold,
       gravity_by: $('gravMode').value || 'auto',
     });
     if (res.sdk_available === false) {
-      throw new Error(`服务端缺少蓝牙依赖：${res.sdk_error || 'bleak 未安装'}（pip install bleak）`);
+      throw new Error(I18N.t('服务端缺少蓝牙依赖：{err}（pip install bleak）', { err: res.sdk_error || I18N.t('bleak 未安装') }));
     }
-    if (!res.ok) throw new Error(res.error || '服务端蓝牙连接失败');
+    if (!res.ok) throw new Error(res.error || I18N.t('服务端蓝牙连接失败'));
 
     S.mode = 'srv';
     S.session = res.session || makeSession();
@@ -822,13 +836,13 @@ async function connectServerBLE() {
     clearError();
     setButtons();
     updateStatus();
-    toast('已启动服务端蓝牙，正在扫描/连接设备…');
+    toast(I18N.t('已启动服务端蓝牙，正在扫描/连接设备…'));
     serverPollLoop(S.session);
   } catch (err) {
     S.running = false;
     S.mode = null;
     S.server = null;
-    showError(`服务端蓝牙连接失败：${err.message}`);
+    showError(I18N.t('服务端蓝牙连接失败：{msg}', { msg: err.message }));
   } finally {
     S.connecting = false;
     setButtons();
@@ -839,6 +853,7 @@ async function connectServerBLE() {
 async function serverPollLoop(generation) {
   while (S.running && S.mode === 'srv' && S.session === generation) {
     try {
+      const modelEpoch = S.modelEpoch;
       const query = new URLSearchParams({
         session: generation,
         cursor: String((S.server && S.server.cursor) || 0),
@@ -846,12 +861,13 @@ async function serverPollLoop(generation) {
       });
       const res = await fetch(`/api/ble/poll?${query.toString()}`);
       const data = await res.json();
-      if (!res.ok || data.ok === false) throw new Error(data.error || '服务端轮询失败');
-      if (S.session !== generation) return;
+      if (!res.ok || data.ok === false) throw new Error(data.error || I18N.t('服务端轮询失败'));
+      if (S.session !== generation || !S.running || S.mode !== 'srv') return;
+      if (modelEpoch !== S.modelEpoch) continue;
       const fatal = applyServerPoll(data);
       if (fatal) return;
     } catch (err) {
-      showError(`服务端蓝牙轮询失败：${err.message}`);
+      showError(I18N.t('服务端蓝牙轮询失败：{msg}', { msg: err.message }));
       await sleep(600);
     }
     await sleep(S.paused ? 500 : 220);
@@ -861,7 +877,7 @@ async function serverPollLoop(generation) {
 function applyServerPoll(data) {
   if (!S.server) return false;
   if (data.session && S.session && data.session !== S.session) {
-    showError('服务端蓝牙会话已被其他页面接管。');
+    showError(I18N.t('服务端蓝牙会话已被其他页面接管。'));
     S.running = false;
     S.mode = null;
     S.server = null;
@@ -895,6 +911,7 @@ function applyServerPoll(data) {
   syncMotionGate(engine);
 
   for (const sample of data.wave || []) {
+    recorder.sample(sample);
     S.wave.push({ t: sample.t, a: sample.a, g: sample.g, ang: sample.ang || null });
     feedMotionGate(sample.t, sample.a, sample.g);
   }
@@ -903,28 +920,30 @@ function applyServerPoll(data) {
     while (S.wave.length && S.wave[0].t < end - 2400) S.wave.shift();
   }
 
-  for (const det of data.detections || []) {
-    showDetection(det);
-    addLogRow(det);
+  if(srv.connected&&!S.paused)recorder.reply('正常');
+  for (const det of srv.connected&&!S.paused ? (data.detections || []) : []) {
+    receiveDetection(det);
   }
 
   if (srv.connected && !wasConnected) {
     clearError();
-    toast('服务端蓝牙已连接，等待手指落桌并完成一次手势…');
-    diagNote(`已连接 ${srv.name || srv.address || 'WT 设备'}（服务端 SDK 解析 0x55 0x61）。`);
+    toast(I18N.t('服务端蓝牙已连接，等待手指落桌并完成一次手势…'));
+    diagNote(I18N.t('已连接 {name}（服务端 SDK 解析 0x55 0x61）。', { name: srv.name || srv.address || I18N.t('WT 设备') }));
   }
   if (!srv.connected && wasConnected) {
-    diagNote('服务端蓝牙链路已断开，SDK 正在自动重连…');
+    recorder.stop('连接已断开');
+    race.reset(); S.lastEvent=null; $('raceDiag').textContent=I18N.t('等待识别结果');
+    diagNote(I18N.t('服务端蓝牙链路已断开，SDK 正在自动重连…'));
   }
 
   updateStatus();
   setButtons();
 
   if (srv.state === 'error') {
-    const message = srv.message || '服务端蓝牙连接失败';
+    const message = srv.message || I18N.t('服务端蓝牙连接失败');
     if (srv.errorShown !== message) {
       srv.errorShown = message;
-      showError(`服务端蓝牙：${message}`);
+      showError(I18N.t('服务端蓝牙：{msg}', { msg: message }));
     }
     stopAll(false).catch(() => {});
     return true;
@@ -946,7 +965,7 @@ async function discover(server) {
   try {
     services = await server.getPrimaryServices();
   } catch (err) {
-    rows.push(`枚举服务失败：${err.name || err}（将改用已知 UUID 逐个尝试）`);
+    rows.push(I18N.t('枚举服务失败：{err}（将改用已知 UUID 逐个尝试）', { err: err.name || err }));
   }
 
   const notifyCandidates = [];
@@ -956,7 +975,7 @@ async function discover(server) {
     try {
       chars = await svc.getCharacteristics();
     } catch (err) {
-      rows.push(`${shortUuid(svc.uuid)}：枚举特征失败（${err.name || err}）`);
+      rows.push(I18N.t('{uuid}：枚举特征失败（{err}）', { uuid: shortUuid(svc.uuid), err: err.name || err }));
       continue;
     }
     for (const ch of chars) {
@@ -1005,7 +1024,7 @@ async function discover(server) {
           const ch = await svc.getCharacteristic(spec.notify);
           if (ch.properties.notify || ch.properties.indicate) {
             notify = ch;
-            rows.push(`${shortUuid(spec.service)}：按已知 UUID 取到通知特征 ${shortUuid(spec.notify)}`);
+            rows.push(I18N.t('{svc}：按已知 UUID 取到通知特征 {chr}', { svc: shortUuid(spec.service), chr: shortUuid(spec.notify) }));
           }
         } catch (err) {
           /* try the next known layout */
@@ -1014,7 +1033,7 @@ async function discover(server) {
       if (!write && spec.write) {
         try {
           write = await svc.getCharacteristic(spec.write);
-          rows.push(`${shortUuid(spec.service)}：按已知 UUID 取到写入特征 ${shortUuid(spec.write)}`);
+          rows.push(I18N.t('{svc}：按已知 UUID 取到写入特征 {chr}', { svc: shortUuid(spec.service), chr: shortUuid(spec.write) }));
         } catch (err) {
           /* device may be receive-only */
         }
@@ -1072,7 +1091,7 @@ function scoreWrite(serviceUuid, charUuid, props) {
 
 function onDisconnected() {
   if (S.disconnecting) return;
-  toast('设备已断开，请重新连接。');
+  toast(I18N.t('设备已断开，请重新连接。'));
   stopAll(false);
 }
 
@@ -1110,6 +1129,14 @@ function sumOk(frame) {
 
 function onNotify(event) {
   if (!S.running) return;
+  const arrival = performance.now();
+  if (S.lastArrival && arrival - S.lastArrival > 500) {
+    S.tSynth += arrival - S.lastArrival;
+    S.raw = new Uint8Array(0);
+    S.pending = null;
+    S.rateAnchor = null;
+  }
+  S.lastArrival = arrival;
   const view = event.target.value;
   const chunk = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
   S.bytes += chunk.length;
@@ -1117,7 +1144,7 @@ function onNotify(event) {
     S.firstHex = Array.from(chunk.slice(0, 48))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join(' ');
-    diagNote(`首包字节：${S.firstHex}`);
+    diagNote(I18N.t('首包字节：{hex}', { hex: S.firstHex }));
   }
   const merged = new Uint8Array(S.raw.length + chunk.length);
   merged.set(S.raw, 0);
@@ -1126,14 +1153,14 @@ function onNotify(event) {
   const emitted = parseBuffer();
   if (emitted > 0) {
     const now = performance.now();
-    if (S.lastNotifyAt) {
-      const dt = now - S.lastNotifyAt;
-      if (dt > 8 && dt < 2000) {
-        const estimate = (emitted * 1000) / dt;
-        if (estimate > 20 && estimate < 400) {
-          S.rateEst = S.rateEst * 0.82 + estimate * 0.18;
-        }
-      }
+    // Estimate over a second instead of treating each BLE burst as a clock.
+    if (!S.rateAnchor || now - S.lastNotifyAt > 500) {
+      S.rateAnchor = {t: now, n: S.samples};
+    } else if (now - S.rateAnchor.t >= 1000) {
+      const hz = 1000 * (S.samples - S.rateAnchor.n) / (now - S.rateAnchor.t);
+      if (hz >= 75 && hz <= 235) S.rateEst = hz >= 150 ? 200 : 100;
+      S.arrivalHz = hz;
+      S.rateAnchor = {t: now, n: S.samples};
     }
     S.lastNotifyAt = now;
   }
@@ -1236,6 +1263,7 @@ function emitSample(acc, gyro, angle) {
   if (!S.running || S.paused) return;
   S.tSynth += 1000 / S.rateEst;
   const sample = { t: S.tSynth, a: acc, g: gyro, ang: angle };
+  recorder.sample(sample);
   S.out.push(sample);
   S.wave.push(sample);
   feedMotionGate(sample.t, acc, gyro);
@@ -1264,10 +1292,20 @@ async function pushLoop() { const generation=S.session;
     try {
       const res = await postJSON('/api/live/push', payload);
       S.lastInterval = performance.now() - started;
-      if (!res.ok) throw new Error(res.error || '服务端返回错误');
-      if (!S.running || S.session!==generation) return; render(res);
+      if (!res.ok) throw new Error(res.error || I18N.t('服务端返回错误'));
+      if (!S.running || S.session!==generation) return;
+      if(res.stale){
+        recorder.reply('会话已失效');
+        showError(I18N.t('另一页面已接管识别服务。请关闭重复页面，断开并重新连接。'));
+        S.lostSession=true;
+        try {await stopAll(true);} finally {S.lostSession=false;}
+        return;
+      }
+      if (!S.paused) render(res);
     } catch (err) {
-      showError(`实时推送失败：${err.message}`);
+      if (!S.running || S.session!==generation) return;
+      recorder.reply('推送出错');
+      showError(I18N.t('实时推送失败：{msg}', { msg: err.message }));
       await sleep(400);
     }
     if (S.out.length > 900) S.out.splice(0, S.out.length - 900);
@@ -1286,24 +1324,24 @@ async function postJSON(path, body) {
   try {
     data = text ? JSON.parse(text) : {};
   } catch (err) {
-    throw new Error(`服务端返回了非 JSON 响应（HTTP ${response.status}）`);
+    throw new Error(I18N.t('服务端返回了非 JSON 响应（HTTP {status}）', { status: response.status }));
   }
   if (!response.ok && data.error) throw new Error(data.error);
   return data;
 }
 
-async function resetServer() { race.reset();
+async function resetServer() { race.reset(); S.lastEvent=null; $('raceDiag').textContent=I18N.t('等待识别结果');
   const res = await postJSON('/api/live/reset', {
     step_sec: Number($('stepInput').value) || S.step,
     threshold: Number($('confInput').value) || S.threshold,
     session: S.session,
   });
-  if (!res.ok) throw new Error(res.error || '重置实时缓冲失败');
+  if (!res.ok) throw new Error(res.error || I18N.t('重置实时缓冲失败'));
   S.nWindows = 0;
   S.lastDetection = null;
   $('winStat').textContent = '0';
-  $('winBadge').textContent = '等待手指落桌';
-  $('resultHint').textContent = res.gate_message || '等待手指落桌；完整手势结束后才会分类。';
+  $('winBadge').textContent = I18N.t('等待手指落桌');
+  $('resultHint').textContent = I18N.t(res.gate_message || '等待手指落桌；完整手势结束后才会分类。');
 }
 
 async function pollStatus() {
@@ -1311,7 +1349,7 @@ async function pollStatus() {
   try {
     const res = await fetch('/api/live/status');
     const data = await res.json();
-    if (data.ok) updateServerStats(data);
+    if (data.ok && S.running && S.mode!=='srv' && !S.lostSession) updateServerStats(data);
   } catch (err) {
     /* push loop will surface errors */
   }
@@ -1320,19 +1358,17 @@ async function pollStatus() {
 /* ------------------------------ rendering ------------------------------ */
 function render(res) {
   if (!res || !res.ok) return;
+  recorder.reply('正常');
   clearError();
-  updateServerStats(res);
   syncMotionGate(res);
-  for (const detection of res.detections || []) {
-    showDetection(detection);
-    addLogRow(detection);
-  }
+  for(const d of res.detections||[])receiveDetection(d);
+  updateServerStats(res);
 }
 
 function updateServerStats(res) {
   const sliding = res.gate_enabled === false;
   if ($('winLabel')) {
-    $('winLabel').textContent = sliding ? '已识别窗口' : '已完成手势';
+    $('winLabel').textContent = I18N.t(sliding ? '已识别窗口' : '已完成手势');
   }
   const completed = Number(
     sliding ? (res.windows ?? 0) : (res.gesture_count ?? res.windows ?? S.nWindows));
@@ -1340,13 +1376,13 @@ function updateServerStats(res) {
     S.nWindows = completed;
     $('winStat').textContent = String(completed);
   }
-  const rate = res.measured_rate != null ? res.measured_rate : S.rateEst;
+  const rate = S.mode === 'ble' ? S.arrivalHz : (res.measured_rate ?? S.rateEst);
   $('fsStat').textContent = rate == null ? '—' : `${Number(rate).toFixed(1)} Hz`;
   $('rateInfo').textContent =
     rate == null
-      ? `本地估计 ${S.rateEst.toFixed(1)} Hz`
-      : `${Number(rate).toFixed(1)} Hz（本地 ${S.rateEst.toFixed(1)}）`;
-  $('rateInfo').style.color = rate != null && Number(rate) < 150 ? 'var(--warn)' : '';
+      ? I18N.t('本地估计 {hz} Hz', { hz: S.rateEst.toFixed(1) })
+      : I18N.t('{hz} Hz（本地 {local}）', { hz: Number(rate).toFixed(1), local: S.rateEst.toFixed(1) });
+  $('rateInfo').style.color = rate != null && Math.abs(Number(rate) - S.rate) > 0.15 * S.rate ? 'var(--warn)' : '';
   $('stepStat').textContent = `${Number(res.config?.window_sec ?? 2).toFixed(2)} s`;
   $('bufInfo').textContent =
     res.buffered_seconds != null ? `${Number(res.buffered_seconds).toFixed(2)} s` : '—';
@@ -1354,6 +1390,7 @@ function updateServerStats(res) {
     res.next_window_in_ms != null ? `${Math.round(Number(res.next_window_in_ms))} ms` : '—';
 
   const gateLabels = {
+    wait_release: '动作超时，请静止后重试',
     waiting_contact: '等待手指落桌',
     confirming_start: '确认接触中',
     active: '动作进行中',
@@ -1362,20 +1399,20 @@ function updateServerStats(res) {
     disabled: '门控已关闭',
   };
   if (res.gate_state) {
-    const gateLabel = gateLabels[res.gate_state] || res.gate_state;
+    const gateLabel = I18N.t(gateLabels[res.gate_state] || res.gate_state);
     $('gateInfo').textContent = gateLabel;
     $('pendingGestureInfo').textContent = String(res.pending_gestures ?? 0);
     $('gateRejectedInfo').textContent = String(res.rejected_impacts ?? 0);
     $('liftRejectedInfo').textContent = String(res.rejected_lifts ?? 0);
     $('invalidGestureInfo').textContent = String(res.gate_rejected ?? 0);
-    $('resultHint').textContent = res.gate_message || gateLabel;
+    $('resultHint').textContent = I18N.t(res.gate_message || gateLabel);
     $('winBadge').textContent = gateLabel;
     $('winBadge').className =
       res.gate_state === 'active' || res.gate_state === 'settling'
         ? 'pill pill-live'
         : 'pill';
   } else if (res.windows > 0) {
-    $('winBadge').textContent = `已完成 ${res.windows} 个手势`;
+    $('winBadge').textContent = I18N.t('已完成 {n} 个手势', { n: res.windows });
     $('winBadge').className = 'pill pill-live';
   }
   if (res.last) {
@@ -1383,53 +1420,78 @@ function updateServerStats(res) {
   }
 }
 
-function showDetection(det) { race.detect(det);
+function receiveDetection(det){
+  const key=det.seq??det.gesture_index;
+  if(key!=null && S.lastEvent!=null && key<=S.lastEvent)return;
+  if(key!=null)S.lastEvent=key;
+  const ev=recorder.detection(det);
+  let outcome='动画异常';
+  try {outcome=race.detect(det);}
+  catch(err){showError(I18N.t('赛车渲染失败：{msg}', { msg: err.message }));}
+  recorder.feedback(ev,outcome);
+  const diag=$('raceDiag');
+  diag.classList.toggle('warn',outcome!=='动画已启动');
+  diag.textContent=I18N.t('{name} · {conf}%　阈值 {thr}%　{outcome}', {
+    name: I18N.t(gestureNames[det.predicted_MovementId]||'未知'),
+    conf: (100*det.confidence).toFixed(1),
+    thr: (100*(det.threshold??S.threshold)).toFixed(0),
+    outcome: I18N.t(outcome),
+  });
+  showDetection(det);
+  addLogRow(det);
+}
+function showDetection(det) {
   S.lastDetection = det;
   const cls = $('curClass');
   const meta = $('curMeta');
   cls.classList.remove('idle', 'warn');
   if (det.is_gesture) {
-    cls.textContent = gestureNames[det.predicted_MovementId];
+    cls.textContent = I18N.t(gestureNames[det.predicted_MovementId]);
     cls.classList.remove('idle');
   } else {
-    cls.textContent = '无明显手势';
+    cls.textContent = I18N.t('无明显手势');
     cls.classList.add('idle');
   }
   const coverage = Number(det.samples_in_window || 0);
   const gestureStart = Number(det.gesture_start_s ?? det.window_start_s);
   const gestureEnd = Number(det.gesture_end_s ?? det.window_end_s);
   const gestureDuration = Number(det.gesture_duration_s ?? det.active_duration_s ?? 0);
-  meta.textContent =
-    `置信度 ${(100*det.confidence).toFixed(1)}% · MovementId ${det.predicted_MovementId} · ` +
-    `完整手势 ${gestureStart.toFixed(2)}–${gestureEnd.toFixed(2)} s · ` +
-    `分类窗口 ${det.window_start_s.toFixed(2)}–${det.window_end_s.toFixed(2)} s · ` +
-    `覆盖 ${coverage} 个样本 · 推理 ${Number(det.latency_ms).toFixed(1)} ms`;
+  meta.textContent = I18N.t('置信度 {conf}% · MovementId {id} · 完整手势 {gs}–{ge} s · 分类窗口 {ws}–{we} s · 覆盖 {cov} 个样本 · 推理 {lat} ms', {
+    conf: (100*det.confidence).toFixed(1),
+    id: det.predicted_MovementId,
+    gs: gestureStart.toFixed(2),
+    ge: gestureEnd.toFixed(2),
+    ws: det.window_start_s.toFixed(2),
+    we: det.window_end_s.toFixed(2),
+    cov: coverage,
+    lat: Number(det.latency_ms).toFixed(1),
+  });
   $('resultHint').textContent =
     det.window_mode === 'slide_vote'
-      ? `滑窗投票：${det.slide_count} 个 2 s 窗口，加权票占比 ${(Number(det.slide_vote_share || 0) * 100).toFixed(0)}%，动作时长 ${gestureDuration.toFixed(2)} s。`
+      ? I18N.t('滑窗投票：{n} 个 2 s 窗口，加权票占比 {share}%，动作时长 {dur} s。', { n: det.slide_count, share: (Number(det.slide_vote_share || 0) * 100).toFixed(0), dur: gestureDuration.toFixed(2) })
       : det.sliding_window
-        ? `滑窗识别：${gestureStart.toFixed(2)}–${gestureEnd.toFixed(2)} s，动作时长 ${gestureDuration.toFixed(2)} s。`
-        : `第 ${det.gesture_index || S.nWindows} 次完整手势已通过落桌和抬指检测，动作时长 ${gestureDuration.toFixed(2)} s。`;
+        ? I18N.t('滑窗识别：{gs}–{ge} s，动作时长 {dur} s。', { gs: gestureStart.toFixed(2), ge: gestureEnd.toFixed(2), dur: gestureDuration.toFixed(2) })
+        : I18N.t('第 {n} 次完整手势已通过落桌和抬指检测，动作时长 {dur} s。', { n: det.gesture_index || S.nWindows, dur: gestureDuration.toFixed(2) });
   $('latStat').textContent = `${Number(det.latency_ms).toFixed(1)} ms`;
   $('winBadge').textContent = det.sliding_window
-    ? `已识别窗口 ${S.nWindows}`
-    : `已完成手势 ${S.nWindows}`;
+    ? I18N.t('已识别窗口 {n}', { n: S.nWindows })
+    : I18N.t('已完成手势 {n}', { n: S.nWindows });
   $('winBadge').className = 'pill pill-live';
 
   $('top3').innerHTML = (det.top3 || [])
     .map(
       (item, index) => `
       <div class="prob-row">
-        <span>${gestureNames[item.movement_id]}${index === 0 ? ' · top1' : ''}</span>
+        <span>${I18N.t(gestureNames[item.movement_id] || `MovementId ${item.movement_id}`)}</span>
         <div class="prob-track"><div class="prob-fill" style="width:${Math.max(1, item.probability * 100).toFixed(1)}%"></div></div>
         <span class="prob-val">${(item.probability * 100).toFixed(1)}%</span>
       </div>`
     )
     .join('');
 
-  const grav = det.gravity_by === 'angle' ? '姿态角（Roll/Pitch/Yaw）' : '低通估计（无角度帧）';
+  const grav = I18N.t(det.gravity_by === 'angle' ? '姿态角（Roll/Pitch/Yaw）' : '低通估计（无角度帧）');
   $('gravInfo').textContent = grav;
-  $('activeInfo').textContent = `${Number(det.active_duration_s).toFixed(2)} s（${(Number(det.active_ratio) * 100).toFixed(0)}%）`;
+  $('activeInfo').textContent = I18N.t('{dur} s（{pct}%）', { dur: Number(det.active_duration_s).toFixed(2), pct: (Number(det.active_ratio) * 100).toFixed(0) });
   $('accInfo').textContent = `${Number(det.acc_mag_peak).toFixed(2)} g`;
   $('gyroInfo').textContent = `${Number(det.gyro_mag_peak).toFixed(0)} °/s`;
 }
@@ -1439,14 +1501,14 @@ function addLogRow(det) {
   if (box.firstElementChild && box.firstElementChild.className === 'log-empty') box.innerHTML = '';
   const row = document.createElement('div');
   row.className = 'live-log-row';
-  const clock = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  const clock = new Date().toLocaleTimeString(I18N.lang || 'zh-CN', { hour12: false });
   const low = det.is_gesture ? '' : 'low';
-  const className = gestureNames[det.predicted_MovementId] || `MovementId ${det.predicted_MovementId}`;
+  const className = I18N.t(gestureNames[det.predicted_MovementId] || `MovementId ${det.predicted_MovementId}`);
   row.innerHTML = `
     <span class="tm">${clock}</span>
-    <span class="cl ${low}">${det.is_gesture ? className : '动作不明确（top1 ' + className + '）'}</span>
+    <span class="cl ${low}">${det.is_gesture ? className : I18N.t('动作不明确（top1 {name}）', { name: className })}</span>
     <span class="cf">${(det.confidence * 100).toFixed(1)}% · ${Number(det.gesture_duration_s || 0).toFixed(2)}s</span>
-    <span class="gr">${det.window_mode === 'slide_vote' ? `滑窗投票 ×${det.slide_count}` : (det.sliding_window ? '固定滑窗' : '落桌 + 抬指通过')}</span>`;
+    <span class="gr">${det.window_mode === 'slide_vote' ? I18N.t('滑窗投票 ×{n}', { n: det.slide_count }) : (det.sliding_window ? I18N.t('固定滑窗') : I18N.t('落桌 + 抬指通过'))}</span>`;
   box.prepend(row);
   while (box.children.length > 80) box.removeChild(box.lastChild);
 }
@@ -1454,11 +1516,11 @@ function addLogRow(det) {
 function updateStatus() {
   $('frameInfo').textContent = `${S.frames} / ${S.samples}`;
   if (S.mode === 'sim') {
-    $('devName').textContent = '模拟数据（无设备）';
+    $('devName').textContent = I18N.t('模拟数据（无设备）');
     $('charInfo').textContent = '—';
     $('bleDot').className = 'dot on';
-    $('bleText').textContent = '模拟数据中';
-    $('bleBadge').textContent = '模拟模式';
+    $('bleText').textContent = I18N.t('模拟数据中');
+    $('bleBadge').textContent = I18N.t('模拟模式');
     $('bleBadge').className = 'pill pill-live';
     return;
   }
@@ -1467,25 +1529,25 @@ function updateStatus() {
     const scanning = srv.state === 'scanning' || srv.state === 'starting';
     const connecting = srv.state === 'connecting';
     const on = S.running && srv.connected;
-    $('devName').textContent = srv.name || srv.address || '服务端蓝牙';
+    $('devName').textContent = srv.name || srv.address || I18N.t('服务端蓝牙');
     $('charInfo').textContent = srv.mtu ? `SDK · FFE4 / FFE9 · MTU ${srv.mtu}` : 'SDK · FFE4 / FFE9';
     $('bleDot').className = on ? 'dot on' : 'dot';
     $('bleText').textContent = on
       ? S.paused
-        ? '已暂停'
-        : '服务端蓝牙已连接'
+        ? I18N.t('已暂停')
+        : I18N.t('服务端蓝牙已连接')
       : scanning
-        ? '正在扫描设备…'
+        ? I18N.t('正在扫描设备…')
         : connecting
-          ? '正在连接设备…'
-          : '服务端蓝牙未连接';
+          ? I18N.t('正在连接设备…')
+          : I18N.t('服务端蓝牙未连接');
     $('bleBadge').textContent = on
       ? S.paused
-        ? '已暂停'
-        : '服务端蓝牙'
+        ? I18N.t('已暂停')
+        : I18N.t('服务端蓝牙')
       : scanning || connecting
-        ? '连接中'
-        : '未连接';
+        ? I18N.t('连接中')
+        : I18N.t('未连接');
     $('bleBadge').className = on
       ? S.paused
         ? 'pill pill-live warn'
@@ -1493,20 +1555,20 @@ function updateStatus() {
       : 'pill pill-live off';
     return;
   }
-  $('devName').textContent = S.device ? S.device.name || 'WT 设备' : '—';
+  $('devName').textContent = S.device ? S.device.name || I18N.t('WT 设备') : '—';
   $('charInfo').textContent =
     S.notifyUuid || S.writeUuid
       ? `${shortUuid(S.notifyUuid) || '—'} / ${shortUuid(S.writeUuid) || '—'}`
       : '—';
   if (S.running) {
     $('bleDot').className = 'dot on';
-    $('bleText').textContent = S.paused ? '已暂停' : '蓝牙已连接';
-    $('bleBadge').textContent = S.paused ? '已暂停' : '已连接';
+    $('bleText').textContent = S.paused ? I18N.t('已暂停') : I18N.t('蓝牙已连接');
+    $('bleBadge').textContent = S.paused ? I18N.t('已暂停') : I18N.t('已连接');
     $('bleBadge').className = S.paused ? 'pill pill-live warn' : 'pill pill-live';
   } else {
     $('bleDot').className = 'dot';
-    $('bleText').textContent = '蓝牙未连接';
-    $('bleBadge').textContent = '未连接';
+    $('bleText').textContent = I18N.t('蓝牙未连接');
+    $('bleBadge').textContent = I18N.t('未连接');
     $('bleBadge').className = 'pill pill-live off';
   }
 }
@@ -1520,7 +1582,7 @@ function setButtons() {
   $('saveBtn').disabled = !(webReadWrite || serverReadWrite);
   $('pauseBtn').disabled = !S.running;
   $('stopBtn').disabled = !S.running;
-  $('pauseBtn').textContent = S.paused ? '继续' : '暂停';
+  $('pauseBtn').textContent = I18N.t(S.paused ? '继续' : '暂停');
 }
 
 /* ------------------------------ waveform ------------------------------ */
@@ -1571,8 +1633,8 @@ function drawTelemetry(gyroChart) {
   if (data.length < 3) {
     ctx.fillStyle = '#6b7ba3';
     ctx.font = '13px "Microsoft YaHei", sans-serif';
-    ctx.fillText('等待数据…', 14, height / 2);
-    $('waveMeta').textContent = '等待数据…';
+    ctx.fillText(I18N.t('等待数据…'), 14, height / 2);
+    $('waveMeta').textContent = I18N.t('等待数据…');
     return;
   }
 
@@ -1614,21 +1676,24 @@ function drawTelemetry(gyroChart) {
   }
   ctx.setLineDash([]);
 
-  const grav = S.lastDetection
+  const grav = I18N.t(S.lastDetection
     ? S.lastDetection.gravity_by === 'angle'
       ? '姿态角'
       : '低通'
     : S.mode === 'sim'
       ? '仿真姿态角'
-      : '等待手指落桌';
-  $('waveMeta').textContent =
-    `线性加速度 ±${accScale.toFixed(1)} g（实线）· 角速度 ±${gyroScale.toFixed(0)} °/s（虚线）· ` +
-    `去重力：${grav} · 本地估计 ${S.rateEst.toFixed(1)} Hz`;
+      : '等待手指落桌');
+  $('waveMeta').textContent = I18N.t('线性加速度 ±{acc} g（实线）· 角速度 ±{gyro} °/s（虚线）· 去重力：{grav} · 本地估计 {hz} Hz', {
+    acc: accScale.toFixed(1),
+    gyro: gyroScale.toFixed(0),
+    grav,
+    hz: S.rateEst.toFixed(1),
+  });
 }
 
 /* ------------------------------ commands ------------------------------ */
 async function writeCommand(bytes, label) {
-  if (!S.writeChar) throw new Error('设备的写入特征不可用');
+  if (!S.writeChar) throw new Error(I18N.t('设备的写入特征不可用'));
   const data = new Uint8Array(bytes);
   const props = S.writeChar.properties || {};
   if (props.writeWithoutResponse && S.writeChar.writeValueWithoutResponse) {
@@ -1638,9 +1703,9 @@ async function writeCommand(bytes, label) {
   } else if (S.writeChar.writeValue) {
     await S.writeChar.writeValue(data);
   } else {
-    throw new Error('该特征不支持写入');
+    throw new Error(I18N.t('该特征不支持写入'));
   }
-  diagNote(`已发送 ${label}：${hexBytes(data)}`);
+  diagNote(I18N.t('已发送 {label}：{hex}', { label, hex: hexBytes(data) }));
 }
 
 async function sendOutputRate(showToast) {
@@ -1648,31 +1713,31 @@ async function sendOutputRate(showToast) {
   const rate = code === 0x0a ? 200 : 100;
   if (S.mode === 'srv') {
     const res = await postJSON('/api/ble/command', { action: 'rate', value: rate });
-    if (!res.ok) throw new Error(res.error || '服务端指令失败');
+    if (!res.ok) throw new Error(res.error || I18N.t('服务端指令失败'));
     S.rate = rate;
     S.rateEst = rate;
-    diagNote(`服务端已下发输出速率 ${rate} Hz 指令。`);
-    if (showToast) toast(`服务端已发送 ${rate} Hz 指令；建议再点“保存设置”。`);
+    diagNote(I18N.t('服务端已下发输出速率 {rate} Hz 指令。', { rate }));
+    if (showToast) toast(I18N.t('服务端已发送 {rate} Hz 指令；建议再点“保存设置”。', { rate }));
     return;
   }
   // Official WitMotion BLE command: FF AA 03 <rate code> 00.
-  await writeCommand([0xff, 0xaa, 0x03, code, 0x00], `输出速率 ${rate} Hz`);
+  await writeCommand([0xff, 0xaa, 0x03, code, 0x00], I18N.t('输出速率 {rate} Hz', { rate }));
   S.rate = rate;
   S.rateEst = rate;
-  if (showToast) toast(`已发送 ${rate} Hz 指令；建议再点“保存设置”。`);
+  if (showToast) toast(I18N.t('已发送 {rate} Hz 指令；建议再点“保存设置”。', { rate }));
 }
 
 async function saveSettings() {
   if (S.mode === 'srv') {
     const res = await postJSON('/api/ble/command', { action: 'save' });
-    if (!res.ok) throw new Error(res.error || '服务端保存指令失败');
-    diagNote('服务端已下发保存设置指令。');
-    toast('已发送保存指令，必要时给传感器断电重启。');
+    if (!res.ok) throw new Error(res.error || I18N.t('服务端保存指令失败'));
+    diagNote(I18N.t('服务端已下发保存设置指令。'));
+    toast(I18N.t('已发送保存指令，必要时给传感器断电重启。'));
     return;
   }
   // Official WitMotion save command: FF AA 00 00 00.
-  await writeCommand([0xff, 0xaa, 0x00, 0x00, 0x00], '保存设置');
-  toast('已发送保存指令，必要时给传感器断电重启。');
+  await writeCommand([0xff, 0xaa, 0x00, 0x00, 0x00], I18N.t('保存设置'));
+  toast(I18N.t('已发送保存指令，必要时给传感器断电重启。'));
 }
 
 function hexBytes(bytes) {
@@ -1708,14 +1773,14 @@ async function startSimulation() {
     setButtons();
     updateStatus();
     renderDiag(
-      ['模拟模式：每 3 秒模拟一次落桌冲击、持续动作和抬指。', '只有完整通过起止门控后才会送入 ResNet 分类。'],
-      '无需硬件即可验证手指起止门控'
+      [I18N.t('模拟模式：每 3 秒模拟一次落桌冲击、持续动作和抬指。'), I18N.t('只有完整通过起止门控后才会送入 ResNet 分类。')],
+      I18N.t('无需硬件即可验证手指起止门控')
     );
     S.simTimer = setInterval(simTick, 20);
     pushLoop();
-    toast('模拟数据已启动，等待模拟手势完成落桌和抬指…');
+    toast(I18N.t('模拟数据已启动，等待模拟手势完成落桌和抬指…'));
   } catch (err) {
-    showError(`启动模拟失败：${err.message}`);
+    showError(I18N.t('启动模拟失败：{msg}', { msg: err.message }));
     S.running = false;
     S.mode = null;
     setButtons();
@@ -1764,16 +1829,17 @@ function simTick() {
 /* ------------------------------ lifecycle ------------------------------ */
 function togglePause() {
   if (!S.running) return;
+  recorder.stop('录制暂停');
   S.paused = !S.paused;
   if (S.mode === 'srv') {
     postJSON('/api/ble/pause', { paused: S.paused }).catch((err) =>
-      showError(`暂停失败：${err.message}`)
+      showError(I18N.t('暂停失败：{msg}', { msg: err.message }))
     );
-    diagNote(S.paused ? '已暂停：暂不处理手势门控。' : '已继续：恢复手势门控与分类。');
+    diagNote(I18N.t(S.paused ? '已暂停：暂不处理手势门控。' : '已继续：恢复手势门控与分类。'));
     if (!S.paused) {
       S.wave = [];
       resetServer()
-        .then(() => diagNote('已继续：缓冲已重置，等待新的 2 秒窗口。'))
+        .then(() => diagNote(I18N.t('已继续：缓冲已重置，等待新的 2 秒窗口。')))
         .catch((err) => showError(err.message));
     }
     setButtons();
@@ -1782,18 +1848,19 @@ function togglePause() {
   }
   if (S.paused) {
     S.out = [];
-    diagNote('已暂停：继续接收 BLE 数据但不处理手势门控。');
+    diagNote(I18N.t('已暂停：继续接收 BLE 数据但不处理手势门控。'));
   } else {
     S.wave = [];
+    S.session = makeSession();
     resetServer()
-      .then(() => diagNote('已继续：缓冲已重置，等待新的 2 秒窗口。'))
+      .then(() => { pushLoop(); diagNote(I18N.t('已继续，等待新手势。')); })
       .catch((err) => showError(err.message));
   }
   setButtons();
   updateStatus();
 }
 
-async function stopAll(disconnect) { race.reset();
+async function stopAll(disconnect) { recorder.stop('连接已结束'); race.reset(); S.lastEvent=null; $('raceDiag').textContent=I18N.t('等待识别结果');
   const serverMode = S.mode === 'srv';
   S.running = false;
   S.paused = false;
@@ -1817,7 +1884,7 @@ async function stopAll(disconnect) { race.reset();
   }
   if (S.mode) {
     try {
-      await postJSON('/api/live/reset', { session: S.session });
+      if(!S.lostSession)await postJSON('/api/live/reset', { session: S.session });
     } catch (err) {
       /* server may be gone */
     }
@@ -1829,13 +1896,13 @@ async function stopAll(disconnect) { race.reset();
   S.server = null;
   setButtons();
   updateStatus();
-  $('winBadge').textContent = '等待手指落桌';
+  $('winBadge').textContent = I18N.t('等待手指落桌');
   $('winBadge').className = 'pill';
-  $('resultHint').textContent = '连接设备后，等待手指落桌；完成动作并抬指后识别。';
+  $('resultHint').textContent = I18N.t('连接设备后，等待手指落桌；完成动作并抬指后识别。');
   $('curClass').textContent = '—';
   $('curClass').className = 'live-class idle';
-  $('curMeta').textContent = '等待数据…';
-  $('top3').innerHTML = '<div class="muted small">暂无结果</div>';
+  $('curMeta').textContent = I18N.t('等待数据…');
+  $('top3').innerHTML = '<div class="muted small">' + I18N.t('暂无结果') + '</div>';
   $('latStat').textContent = '—';
   $('winStat').textContent = '0';
   $('fsStat').textContent = '—';
@@ -1847,7 +1914,7 @@ async function stopAll(disconnect) { race.reset();
   $('activeInfo').textContent = '—';
   $('accInfo').textContent = '—';
   $('gyroInfo').textContent = '—';
-  $('waveMeta').textContent = '等待数据…';
+  $('waveMeta').textContent = I18N.t('等待数据…');
 }
 
 /* ------------------------------ misc ------------------------------ */
@@ -1913,7 +1980,8 @@ function describeError(err) {
     InvalidStateError: '该设备已在连接中，请先断开再重试。',
     AbortError: '连接被取消。',
   };
-  return `${name}: ${message}${hints[name] ? `\n提示：${hints[name]}` : ''}`;
+  const hint = hints[name] ? '\n' + I18N.t('提示：{hint}', { hint: I18N.t(hints[name]) }) : '';
+  return `${name}: ${message}${hint}`;
 }
 
 let toastTimer = null;
@@ -1929,7 +1997,7 @@ init();
 
 
 const gestureNames=['','向上滑','向下滑','顺时针画圈','逆时针画圈','双击','单击','向左滑','向右滑','连续左右滑','无动作'];
-fetch('/api/models').then(r=>r.json()).then(data=>{for(const [id,name] of Object.entries(data.models)){if(id!=='kpy')$('raceModel').add(new Option(name,id));}}).catch(e=>showError('模型列表读取失败'));
+fetch('/api/models').then(r=>r.json()).then(data=>{for(const [id,name] of Object.entries(data.models)){if(!['kpy','lqc_tcnlstm'].includes(id))$('raceModel').add(new Option(name,id));}}).catch(e=>showError(I18N.t('模型列表读取失败')));
 
 /*
  * Switch the classifier while keeping the BLE link alive.
@@ -1937,9 +2005,11 @@ fetch('/api/models').then(r=>r.json()).then(data=>{for(const [id,name] of Object
  * simulation keep their own link/timer and only reset the server buffer.
  */
 async function switchRaceModel() {
+  recorder.stop('模型已切换');
+  S.modelEpoch = (S.modelEpoch || 0) + 1;
   const modelId = $('raceModel').value;
   if (!S.running) {
-    $('resultHint').textContent = '已切换模型，请连接设备或启动模拟数据';
+    $('resultHint').textContent = I18N.t('已切换模型，请连接设备或启动模拟数据');
     return;
   }
   try {
@@ -1950,28 +2020,48 @@ async function switchRaceModel() {
         threshold: Number($('confInput').value) || S.threshold,
         gravity_by: $('gravMode').value || 'auto',
       });
-      if (!res.ok) throw new Error(res.error || '切换模型失败');
+      if (!res.ok) throw new Error(res.error || I18N.t('切换模型失败'));
     } else {
       // Web Bluetooth and simulation: the push loop already reads the select
       // on every batch, so clearing the server buffer is enough.
+      S.session = makeSession();
+      S.out = [];
       await resetServer();
+      pushLoop();
     }
+    S.modelEpoch++;
     S.out = [];
     S.wave = [];
     S.nWindows = 0;
     S.lastDetection = null;
-    race.reset();
+    race.reset(); S.lastEvent=null; $('raceDiag').textContent=I18N.t('等待识别结果');
     $('winStat').textContent = '0';
-    $('winBadge').textContent = '等待手指落桌';
+    $('winBadge').textContent = I18N.t('等待手指落桌');
     $('winBadge').className = 'pill';
     $('curClass').textContent = '—';
     $('curClass').className = 'live-class idle';
-    $('curMeta').textContent = '已切换模型，等待下一次完整手势…';
-    $('top3').innerHTML = '<div class="muted small">暂无结果</div>';
-    $('resultHint').textContent = '已切换模型；蓝牙保持连接，等待下一次完整手势。';
-    toast(`已切换模型（蓝牙保持连接）：${modelId}`);
+    $('curMeta').textContent = I18N.t('已切换模型，等待下一次完整手势…');
+    $('top3').innerHTML = '<div class="muted small">' + I18N.t('暂无结果') + '</div>';
+    $('resultHint').textContent = I18N.t('已切换模型；蓝牙保持连接，等待下一次完整手势。');
+    toast(I18N.t('已切换模型（蓝牙保持连接）：{id}', { id: modelId }));
   } catch (err) {
-    showError(`切换模型失败：${err.message}`);
+    showError(I18N.t('切换模型失败：{msg}', { msg: err.message }));
   }
 }
+/* Re-render dynamic labels when the language changes. */
+function refreshI18n() {
+  loadHealth();
+  loadModelInfo();
+  if (S.activeRes) applyActivePayload(S.activeRes);
+  if (S.gateRes) applyGatePayload(S.gateRes);
+  if (S.motionRes) applyMotionPayload(S.motionRes);
+  if (S.lastDetection) showDetection(S.lastDetection);
+  updateStatus();
+  setButtons();
+  const rateBtn = $('rateBtn');
+  if (rateBtn) rateBtn.textContent = I18N.t('设为 {rate} Hz', { rate: S.rate });
+  if ($('serverBleBox') && !$('serverBleBox').hidden) showServerBleBox(true);
+}
+I18N.onChange(refreshI18n);
 $('raceModel').onchange = switchRaceModel;
+recorder.bind(() => S);

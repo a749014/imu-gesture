@@ -35,6 +35,33 @@
       "name": "Takamatsu Tomori",
       "adapter": "lqc_adapter:Adapter",
       "path": "lqc/model/work/runs/g2_s42"
+    },
+    "lqc_tcnlstm_aug": {
+      "name": "lqc_TCN-LSTM-G2-Aug",
+      "adapter": "lqc_adapter:Adapter",
+      "path": "lqc_g2_s42_aug",
+      "code_dir": "lqc/model",
+      "norm_path": "lqc/model/work/runs/g2_s42/norm_stats.npz"
+    },
+    "kpy_g2_aug": {
+      "name": "kpy_G2-Aug",
+      "adapter": "kpy_adapter:Adapter",
+      "path": "g2g5_epoch_aug/groups/G2/seed42/best_model.pt"
+    },
+    "kpy_g2_noaug": {
+      "name": "kpy_G2-NoAug",
+      "adapter": "kpy_adapter:Adapter",
+      "path": "g2g5_noaug_seed42/groups/G2/seed42/best_model.pt"
+    },
+    "kpy_g5_aug": {
+      "name": "kpy_G5-Aug",
+      "adapter": "kpy_adapter:Adapter",
+      "path": "g2g5_epoch_aug/groups/G5/seed42/best_model.pt"
+    },
+    "kpy_g5_noaug": {
+      "name": "kpy_G5-NoAug",
+      "adapter": "kpy_adapter:Adapter",
+      "path": "g2g5_noaug_seed42/groups/G5/seed42/best_model.pt"
     }
   }
 }

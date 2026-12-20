@@ -198,7 +198,8 @@ class Adapter:
 
         Parameters:
             spec: Entry of ``models.json``; ``spec["path"]`` points at the run
-                directory (relative to ``root``).
+                directory (relative to ``root``). Optional ``code_dir`` and
+                ``norm_path`` override the network source and normalizer paths.
             root: The ``cyber-demo`` directory.
 
         Example:
@@ -207,7 +208,7 @@ class Adapter:
         import torch
 
         run_dir = Path(root) / spec["path"]
-        model_dir = run_dir.parents[2]  # .../lqc/model
+        model_dir = Path(root) / spec["code_dir"] if "code_dir" in spec else run_dir.parents[2]
         net = _load_module("lqc_net", model_dir / "net.py")
 
         checkpoint = torch.load(run_dir / "model.pt", map_location="cpu", weights_only=False)
@@ -227,7 +228,7 @@ class Adapter:
         self._model.load_state_dict(checkpoint["state_dict"])
         self._model.eval()
 
-        stats_path = run_dir / "norm_stats.npz"
+        stats_path = Path(root) / spec["norm_path"] if "norm_path" in spec else run_dir / "norm_stats.npz"
         if not stats_path.is_file():
             raise FileNotFoundError(
                 f"missing {stats_path}; generate it with "

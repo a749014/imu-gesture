@@ -1,346 +1,708 @@
 <!doctype html>
+
 <html lang="zh-CN">
+
 <head>
+
   <meta charset="utf-8" />
+
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>蓝牙实时识别 · 惯感知意</title>
+
+  <title data-i18n="惯感知意 · 3D 霓虹夜间赛车场">惯感知意 · 3D 霓虹夜间赛车场</title>
+
   <link rel="stylesheet" href="style.css?v=20261124a" />
+
   <link rel="stylesheet" href="live.css?v=20261124a" />
-<link rel="stylesheet" href="/paddock.css"></head>
+
+<link rel="stylesheet" href="/paddock.css?v=45c"><link rel="stylesheet" href="/neon.css"><link rel="stylesheet" href="fonts.css"><script src="i18n.js"></script></head>
+
 <body>
+
   <header class="top">
-    <div class="brand"><i class="stripe"></i><h1>惯感知意</h1><nav><a href="/live.html">实时赛道</a><a href="/">离线分析</a></nav></div><div class="status">
+
+    <div class="brand"><i class="stripe"></i><h1 data-i18n="惯感知意">惯感知意</h1><span class="brand-code">IMU <b>GT</b></span><nav><a href="/live.html" class="selected" data-i18n="实时赛道">实时赛道</a><a href="/" data-i18n="离线分析">离线分析</a></nav></div><div class="status">
+
       <span id="bleDot" class="dot"></span>
-      <span id="bleText">蓝牙未连接</span>
+
+      <span id="bleText" data-i18n="蓝牙未连接">蓝牙未连接</span>
+
       <span class="divider"></span>
-      <span id="srvText" class="mono">模型服务 —</span>
+
+      <span id="srvText" class="mono" data-i18n="模型服务 —">模型服务 —</span>
+
       <span class="divider"></span>
-      <label>识别模型 <select id="raceModel"><option value="kpy">kpy_ResNet-1D</option></select></label><button id="connectBtn" class="primary" type="button">连接设备</button>
+
+      <label><span data-i18n="识别模型">识别模型</span> <select id="raceModel"><option value="lqc_tcnlstm">LQC · TCN-LSTM</option><option value="kpy">kpy_ResNet-1D</option></select></label><button id="connectBtn" class="primary" type="button" data-i18n="连接设备">连接设备</button><label class="lang-pick"><span data-i18n="语言">语言</span><select id="langSelect" data-lang-select><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option><option value="en">English</option></select></label>
+
     </div>
+
   </header>
 
+
+
   <main class="page live-page">
+
     
 
+
+
     <div id="errorBox" class="error-box hidden"></div><div class="live-layout">
+
       <section class="live-main">
+
         
 
-        <section class="card">
-          <div class="card-head">
-            <div>
-              <h2>夜间试车场</h2>
-              <p id="resultHint" class="muted small">连接设备后，等待手指落桌；完成桌面动作并抬指后，系统才会进行分类。</p>
-            </div>
-            <span id="winBadge" class="pill">等待窗口</span>
-          </div>
 
-          <div class="cockpit"><section class="race"><header><h3>起跑区</h3><strong id="raceStatus" aria-live="polite">赛车待机</strong></header>
-<canvas id="track" width="850" height="330" aria-label="俯视赛车与轮胎轨迹"></canvas>
-<details open><summary>虚拟试驾 · 手势对照</summary><div id="driveButtons"></div></details></section><div class="live-result">
-            <div class="live-current">
-              <span class="eyebrow">实时识别</span>
-              <div id="curClass" class="live-class idle">—</div>
-              <div id="curMeta" class="muted small">等待数据…</div>
+
+        <section class="card" id="screen">
+          <div class="circuit-head">
+            <div class="meet"><i></i><h2 data-i18n="霓虹夜赛">霓虹夜赛</h2><b>NIGHT CIRCUIT</b></div>
+            <div class="display-control"><label><input type="checkbox" id="animateCar"> <span data-i18n="播放赛车动画">播放赛车动画</span></label>
+              <span id="driveMode"></span><button type="button" id="fullRace" data-i18n="全屏展示　⛶">全屏展示　⛶</button>
             </div>
-            <div class="live-top3">
-              <div class="section-label">Top-3 预测</div>
-              <div id="top3" class="prob-list">
-                <div class="muted small">暂无结果</div>
+          </div>
+          <div class="cockpit">
+            <section class="race">
+              <div id="stage">
+                <canvas id="track" width="900" height="506" aria-label="霓虹夜间赛道与赛车" data-i18n-aria-label="霓虹夜间赛道与赛车"></canvas>
+                <div class="rush"></div>
+                <div class="ribbon"><span id="viewLabel">3D / CHASE</span><b id="raceStatus" aria-live="polite" data-i18n="持续巡航">持续巡航</b></div>
+                <b id="coneMeter" hidden></b><span id="stillSign"></span>
+                <div class="tach"><span class="gear">G<span id="gear">3</span></span><strong id="speed">62</strong><small>KM/H<em data-i18n="模拟时速">模拟时速</em></small></div>
+                <div class="nitro"><div><b>⚡ N₂O</b><span id="nitroText" data-i18n="就绪">就绪</span></div><i></i></div>
               </div>
-            </div>
+            </section>
+            <aside class="live-result">
+              <div class="live-current">
+                <div class="boardhead"><span class="eyebrow" data-i18n="实时识别">实时识别</span><span id="winBadge" class="pill" data-i18n="等待连接">等待连接</span></div>
+                <div id="curClass" class="live-class idle">—</div>
+                <div id="curMeta" class="muted small" data-i18n="等待传感器数据">等待传感器数据</div>
+              </div>
+              <div class="live-top3">
+                <div class="section-label"><span data-i18n="分类概率">分类概率</span> <em>TOP 3</em></div>
+                <div id="top3" class="prob-list"><div class="muted small" data-i18n="暂无结果">暂无结果</div></div>
+              </div>
+              <div class="feedback">
+                <div id="raceDiag" aria-live="polite" data-i18n="等待识别结果">等待识别结果</div>
+                <p id="resultHint" data-i18n="手指落桌后完成手势，抬指结束。">手指落桌后完成手势，抬指结束。</p>
+              </div>
+            </aside>
           </div>
-
-          </div><div class="stats-grid">
-            <div class="stat"><span>实测采样率</span><strong id="fsStat">—</strong></div>
-            <div class="stat"><span>分类窗口</span><strong id="stepStat">2.00 s</strong></div>
-            <div class="stat"><span>单窗推理</span><strong id="latStat">—</strong></div>
-            <div class="stat"><span id="winLabel">已完成手势</span><strong id="winStat">0</strong></div>
+          <div class="trainer">
+            <div class="drive-head"><h3 data-i18n="虚拟试驾">虚拟试驾</h3><button type="button" id="checkRace" data-i18n="↻　测试漂移">↻　测试漂移</button></div>
+            <div id="driveButtons"></div>
           </div>
-
-          <details><summary>窗口记录</summary><div class="log-head">
-            <h3>窗口记录</h3>
-            <button id="clearLog" class="link-button" type="button">清空记录</button>
-          </div>
-          <div id="logList" class="live-log">
-            <div class="log-empty">每次完成“落桌—动作—抬指”流程后生成一条记录。</div>
-          </div></details>
         </section>
+        <section class="card extras">
+          <div class="stats-grid">
+            <div class="stat"><span data-i18n="实测采样率">实测采样率</span><strong id="fsStat">—</strong></div>
+            <div class="stat"><span data-i18n="分类窗口">分类窗口</span><strong id="stepStat">2.00 s</strong></div>
+            <div class="stat"><span data-i18n="单窗推理">单窗推理</span><strong id="latStat">—</strong></div>
+            <div class="stat"><span id="winLabel" data-i18n="已完成手势">已完成手势</span><strong id="winStat">0</strong></div>
+          </div>
+    <details id="recording" class="card">
+
+      <summary data-i18n="跟练录制 · 100 / 200 Hz">跟练录制 · 100 / 200 Hz</summary>
+
+      <div class="rec-tools">
+
+        <select id="recKind" aria-label="录制内容" data-i18n-aria-label="录制内容">
+
+          <option value="quick" selected data-i18n="快速排查 · 3 个手势（18 秒）">快速排查 · 3 个手势（18 秒）</option>
+
+          <option value="gestures" data-i18n="手势 · 9 类各 5 次（约 4 分钟）">手势 · 9 类各 5 次（约 4 分钟）</option>
+
+          <option value="idle" data-i18n="日常活动 · 2 分钟（可选）">日常活动 · 2 分钟（可选）</option>
+
+        </select>
+
+        <button type="button" id="recStart" data-i18n="开始录制">开始录制</button>
+
+        <button type="button" id="recStop" disabled data-i18n="提前结束">提前结束</button>
+
+        <button type="button" id="recSave" disabled data-i18n="下载 CSV">下载 CSV</button>
+
+      </div>
+
+      <p id="recStats" role="status" data-i18n="等待开始录制">等待开始录制</p>
+
+      <div id="recCue" role="status" data-i18n="连接设备后开始。每条提示只做一次，随后抬指放松。">连接设备后开始。每条提示只做一次，随后抬指放松。</div>
+
+      <div class="muted" id="recInfo" data-i18n="记录传感器数据、动作提示和识别结果，仅保存在本页。不会记录键盘输入或鼠标位置。">记录传感器数据、动作提示和识别结果，仅保存在本页。不会记录键盘输入或鼠标位置。</div>
+
+    </details>
+
+          <details><summary data-i18n="窗口记录">窗口记录</summary><div class="log-head">
+
+            <h3 data-i18n="窗口记录">窗口记录</h3>
+
+            <button id="clearLog" class="link-button" type="button" data-i18n="清空记录">清空记录</button>
+
+          </div>
+
+          <div id="logList" class="live-log">
+
+            <div class="log-empty" data-i18n="每次完成“落桌—动作—抬指”流程后生成一条记录。">每次完成“落桌—动作—抬指”流程后生成一条记录。</div>
+
+          </div></details>
+
+        </section>
+
+
 
         <section class="card wave-card">
+
           <div class="card-head">
+
             <div>
-              <h2>赛道遥测</h2>
-              <p class="muted small">实线 = 线性加速度（g）· 虚线 = 角速度（°/s）</p>
+
+              <h2 data-i18n="赛道遥测">赛道遥测</h2>
+
+              <p class="muted small" data-i18n="实线 = 线性加速度（g）· 虚线 = 角速度（°/s）">实线 = 线性加速度（g）· 虚线 = 角速度（°/s）</p>
+
             </div>
-            <span class="pill">最近 2 秒</span>
+
+            <span class="pill" data-i18n="最近 2 秒">最近 2 秒</span>
+
           </div>
-          <div class="waves"><div><b>线性加速度 · g</b>　<span class="axes">X　<i>Y</i>　<em>Z</em></span><canvas id="wave"></canvas></div><div><b>角速度 · °/s</b>　<span class="axes">X　<i>Y</i>　<em>Z</em></span><canvas id="gyroWave"></canvas></div></div>
-          <p id="waveMeta" class="muted tiny">等待数据…</p>
+
+          <div class="waves"><div><b data-i18n="线性加速度 · g">线性加速度 · g</b>　<span class="axes">X　<i>Y</i>　<em>Z</em></span><canvas id="wave"></canvas></div><div><b data-i18n="角速度 · °/s">角速度 · °/s</b>　<span class="axes">X　<i>Y</i>　<em>Z</em></span><canvas id="gyroWave"></canvas></div></div>
+
+          <p id="waveMeta" class="muted tiny" data-i18n="等待数据…">等待数据…</p>
+
         </section>
+
       </section>
 
-      <aside class="live-side"><details class="card"><summary>设备配置</summary><p>窗口步长 <b id="heroStep">0.5 s</b></p>
+
+
+      <aside class="live-side"><details class="card"><summary data-i18n="设备配置">设备配置</summary><p><span data-i18n="窗口步长">窗口步长</span> <b id="heroStep">0.10 s</b></p>
+
           <div class="card-head">
+
             <div>
-              <h2>连接与采样</h2>
-              <p class="muted">官方 BLE 5.0 服务 FFE5；通知特征 FFE4，指令特征 FFE9（同时兼容 9a34fb 基址）。</p>
+
+              <h2 data-i18n="连接与采样">连接与采样</h2>
+
+              <p class="muted" data-i18n="官方 BLE 5.0 服务 FFE5；通知特征 FFE4，指令特征 FFE9（同时兼容 9a34fb 基址）。">官方 BLE 5.0 服务 FFE5；通知特征 FFE4，指令特征 FFE9（同时兼容 9a34fb 基址）。</p>
+
             </div>
-            <span id="bleBadge" class="pill pill-live off">未连接</span>
+
+            <span id="bleBadge" class="pill pill-live off" data-i18n="未连接">未连接</span>
+
           </div>
+
+
 
           <div id="serverBleBox" class="config-grid" hidden>
-            <label>服务端蓝牙 · 设备 MAC（可选）
-              <input id="bleAddress" type="text" placeholder="例如 DF:E9:1F:2C:BD:59" autocomplete="off" />
+
+            <label><span data-i18n="服务端蓝牙 · 设备 MAC（可选）">服务端蓝牙 · 设备 MAC（可选）</span>
+
+              <input id="bleAddress" type="text" placeholder="例如 DF:E9:1F:2C:BD:59" data-i18n-placeholder="例如 DF:E9:1F:2C:BD:59" autocomplete="off" />
+
             </label>
-            <label>设备名称关键字
+
+            <label><span data-i18n="设备名称关键字">设备名称关键字</span>
+
               <input id="bleKeyword" type="text" value="WT" autocomplete="off" />
+
             </label>
+
           </div>
-          <p id="bleModeNote" class="config-note" hidden>
+
+          <p id="bleModeNote" class="config-note" hidden data-i18n-html="当前浏览器不支持 Web Bluetooth，已自动切换到服务端蓝牙组件 <b>BWT901BLE5.0_python_sdk</b>（Python + bleak）。服务端直接解析 0x55 0x61 数据帧，先经过手指落桌 / 抬指门控，再送入特征与模型链路；按默认 ±16 g / ±2000 °/s 量程解析。">
+
             当前浏览器不支持 Web Bluetooth，已自动切换到服务端蓝牙组件 <b>BWT901BLE5.0_python_sdk</b>（Python + bleak）。
+
             服务端直接解析 0x55 0x61 数据帧，先经过手指落桌 / 抬指门控，再送入特征与模型链路；按默认 ±16 g / ±2000 °/s 量程解析。
+
           </p>
 
+
+
           <div class="live-controls">
+
             
-            <button id="rateBtn" class="secondary" type="button" disabled>设为 200 Hz</button>
-            <button id="saveBtn" class="secondary" type="button" disabled>保存设置</button>
-            <button id="simBtn" class="secondary" type="button">模拟数据</button>
-            <button id="pauseBtn" class="secondary" type="button" disabled>暂停</button>
-            <button id="stopBtn" class="secondary danger" type="button" disabled>断开</button>
+
+            <button id="rateBtn" class="secondary" type="button" disabled>设为 100 Hz</button>
+
+            <button id="saveBtn" class="secondary" type="button" disabled data-i18n="保存设置">保存设置</button>
+
+            <button id="simBtn" class="secondary" type="button" data-i18n="模拟数据">模拟数据</button>
+
+            <button id="pauseBtn" class="secondary" type="button" disabled data-i18n="暂停">暂停</button>
+
+            <button id="stopBtn" class="secondary danger" type="button" disabled data-i18n="断开">断开</button>
+
           </div>
 
+
+
           <div class="config-grid">
-            <label>滑窗间隔（秒）
+
+            <label><span data-i18n="滑窗间隔（秒）">滑窗间隔（秒）</span>
+
               <input id="stepInput" type="number" min="0.05" max="1.5" step="0.05" value="0.1" />
+
             </label>
-            <label>置信度阈值
+
+            <label><span data-i18n="置信度阈值">置信度阈值</span><span class="muted small" data-i18n="LQC 默认 0.55，画圈和双击 0.50。修改后统一生效。">LQC 默认 0.55，画圈和双击 0.50。修改后统一生效。</span>
+
               <input id="confInput" type="number" min="0.1" max="0.99" step="0.05" value="0.55" />
+
             </label>
-            <label>传感器输出速率
+
+            <label><span data-i18n="传感器输出速率">传感器输出速率</span>
+
               <select id="outRate">
-                <option value="10" selected>200 Hz</option>
-                <option value="9">100 Hz</option>
+
+                <option value="10">200 Hz</option>
+
+                <option value="9" selected>100 Hz</option>
+
               </select>
+
             </label>
-            <label>加速度量程
+
+            <label><span data-i18n="加速度量程">加速度量程</span>
+
               <select id="accRange">
+
                 <option value="16" selected>±16 g</option>
+
                 <option value="8">±8 g</option>
+
                 <option value="4">±4 g</option>
+
                 <option value="2">±2 g</option>
+
               </select>
+
             </label>
-            <label>角速度量程
+
+            <label><span data-i18n="角速度量程">角速度量程</span>
+
               <select id="gyroRange">
+
                 <option value="2000" selected>±2000 °/s</option>
+
                 <option value="1000">±1000 °/s</option>
+
                 <option value="500">±500 °/s</option>
+
                 <option value="250">±250 °/s</option>
+
               </select>
+
             </label>
-            <label>去重力方式
+
+            <label><span data-i18n="去重力方式">去重力方式</span>
+
               <select id="gravMode">
-                <option value="auto" selected>自动（优先姿态角）</option>
-                <option value="angle">姿态角（AngleX/Y/Z）</option>
-                <option value="lowpass">低通估计（无角度帧）</option>
+
+                <option value="auto" selected data-i18n="自动（优先姿态角）">自动（优先姿态角）</option>
+
+                <option value="angle" data-i18n="姿态角（AngleX/Y/Z）">姿态角（AngleX/Y/Z）</option>
+
+                <option value="lowpass" data-i18n="低通估计（无角度帧）">低通估计（无角度帧）</option>
+
               </select>
+
             </label>
+
+            <label><input id="windowNorm" type="checkbox" /> <span data-i18n="逐窗口 z-score 归一化">逐窗口 z-score 归一化</span><span class="muted small" data-i18n="默认关闭；勾选后每个窗口在去重力后的 6 轴上逐通道标准化">默认关闭；勾选后每个窗口在去重力后的 6 轴上逐通道标准化</span></label>
+
           </div>
 
+
+
           <div class="card-head" style="margin-top:14px">
+
             <div>
-              <h2>活动段阈值（起止检测）</h2>
-              <p class="muted">对应 live_features 的活动掩码阈值；起止标志前后各保留一段上下文（默认各 0.2 s）。临时应用只影响当前进程，永久保存写入 config/active_thresholds.json。</p>
+
+              <h2 data-i18n="活动段阈值（起止检测）">活动段阈值（起止检测）</h2>
+
+              <p class="muted" data-i18n="对应 live_features 的活动掩码阈值；起止标志前后各保留一段上下文（默认各 0.2 s）。临时应用只影响当前进程，永久保存写入 config/active_thresholds.json。">对应 live_features 的活动掩码阈值；起止标志前后各保留一段上下文（默认各 0.2 s）。临时应用只影响当前进程，永久保存写入 config/active_thresholds.json。</p>
+
             </div>
+
           </div>
+
           <div class="config-grid">
-            <label>加速度阈值（g）
+
+            <label><span data-i18n="加速度阈值（g）">加速度阈值（g）</span>
+
               <input id="actAccThr" type="number" min="0.001" max="1" step="0.005" value="0.02" />
+
             </label>
-            <label>角速度阈值（°/s）
+
+            <label><span data-i18n="角速度阈值（°/s）">角速度阈值（°/s）</span>
+
               <input id="actGyroThr" type="number" min="0.1" max="500" step="0.5" value="3" />
+
             </label>
-            <label>相对比例 rel_frac
+
+            <label><span data-i18n="相对比例 rel_frac">相对比例 rel_frac</span>
+
               <input id="actRelFrac" type="number" min="0.01" max="1" step="0.01" value="0.15" />
+
             </label>
-            <label>闭运算时长（秒）
+
+            <label><span data-i18n="闭运算时长（秒）">闭运算时长（秒）</span>
+
               <input id="actCloseSec" type="number" min="0" max="0.5" step="0.01" value="0.05" />
+
             </label>
-            <label>最少活动样本
+
+            <label><span data-i18n="最少活动样本">最少活动样本</span>
+
               <input id="actMinSamples" type="number" min="1" max="400" step="1" value="8" />
+
             </label>
+
           </div>
+
           <div class="live-controls">
-            <button id="actApplyBtn" class="secondary" type="button">临时应用</button>
-            <button id="actSaveBtn" class="secondary" type="button">永久保存</button>
-            <button id="actResetBtn" class="secondary danger" type="button">恢复初始值</button>
+
+            <button id="actApplyBtn" class="secondary" type="button" data-i18n="临时应用">临时应用</button>
+
+            <button id="actSaveBtn" class="secondary" type="button" data-i18n="永久保存">永久保存</button>
+
+            <button id="actResetBtn" class="secondary danger" type="button" data-i18n="恢复初始值">恢复初始值</button>
+
           </div>
-          <p class="config-note" id="activeNote">正在读取阈值…</p>
+
+          <p class="config-note" id="activeNote" data-i18n="正在读取阈值…">正在读取阈值…</p>
+
+
 
           <div class="card-head" style="margin-top:14px">
+
             <div>
-              <h2>起止门控阈值</h2>
-              <p class="muted">决定“何时算一次完整手势”的落桌 / 抬指判定。临时应用只影响当前进程，永久保存写入 config/gate_thresholds.json。</p>
+
+              <h2 data-i18n="起止门控阈值">起止门控阈值</h2>
+
+              <p class="muted" data-i18n="决定“何时算一次完整手势”的落桌 / 抬指判定。临时应用只影响当前进程，永久保存写入 config/gate_thresholds.json。">决定“何时算一次完整手势”的落桌 / 抬指判定。临时应用只影响当前进程，永久保存写入 config/gate_thresholds.json。</p>
+
             </div>
+
           </div>
+
           <div class="config-grid">
-            <label><input id="gateEnabled" type="checkbox" checked /> 启用起止门控</label>
-            <label><input id="windowEnabled" type="checkbox" checked /> 截取起止窗口（关闭则 2 s 滑窗投票）</label>
+
+            <label><input id="gateEnabled" type="checkbox" checked /> <span data-i18n="启用起止门控">启用起止门控</span></label>
+
+            <label><input id="windowEnabled" type="checkbox" checked /> <span data-i18n="截取起止窗口（关闭则 2 s 滑窗投票）">截取起止窗口（关闭则 2 s 滑窗投票）</span></label>
+
           </div>
+
           <div class="config-grid">
-            <label>落桌峰值下限（g）
+
+            <label><span data-i18n="落桌峰值下限（g）">落桌峰值下限（g）</span>
+
               <input id="gatePeak" type="number" min="0.1" max="10" step="0.1" value="1.5" />
+
             </label>
-            <label>冲击半高宽上限（s）
+
+            <label><span data-i18n="冲击半高宽上限（s）">冲击半高宽上限（s）</span>
+
               <input id="gateWidth" type="number" min="0.005" max="0.2" step="0.005" value="0.04" />
+
             </label>
-            <label>竖直冲击占比下限
+
+            <label><span data-i18n="竖直冲击占比下限">竖直冲击占比下限</span>
+
               <input id="gateVertical" type="number" min="0" max="1" step="0.05" value="0.55" />
+
             </label>
-            <label>高频能量占比下限
+
+            <label><span data-i18n="高频能量占比下限">高频能量占比下限</span>
+
               <input id="gateHf" type="number" min="0" max="1" step="0.01" value="0.10" />
+
             </label>
-            <label>冲击后安静比例上限
+
+            <label><span data-i18n="冲击后安静比例上限">冲击后安静比例上限</span>
+
               <input id="gatePostQuiet" type="number" min="0" max="1" step="0.05" value="0.60" />
+
             </label>
-            <label>起始持续确认（s）
+
+            <label><span data-i18n="起始持续确认（s）">起始持续确认（s）</span>
+
               <input id="gatePersist" type="number" min="0.05" max="1" step="0.05" value="0.20" />
+
             </label>
-            <label>持续活动占比下限
+
+            <label><span data-i18n="持续活动占比下限">持续活动占比下限</span>
+
               <input id="gateMinPersist" type="number" min="0" max="1" step="0.05" value="0.35" />
+
             </label>
-            <label>起始分数阈值
+
+            <label><span data-i18n="起始分数阈值">起始分数阈值</span>
+
               <input id="gateScore" type="number" min="0" max="1" step="0.05" value="0.35" />
+
             </label>
-            <label>结束静息确认（s）
+
+            <label><span data-i18n="结束静息确认（s）">结束静息确认（s）</span>
+
               <input id="gateEndConfirm" type="number" min="0.05" max="1.5" step="0.05" value="0.30" />
+
             </label>
-            <label>抬指前竖直方差上限
+
+            <label><span data-i18n="抬指前竖直方差上限">抬指前竖直方差上限</span>
+
               <input id="gateLiftVar" type="number" min="0" max="50" step="0.5" value="3" />
+
             </label>
-            <label>抬指起始速度上限
+
+            <label><span data-i18n="抬指起始速度上限">抬指起始速度上限</span>
+
               <input id="gateLiftSpeed" type="number" min="0" max="1" step="0.01" value="0.08" />
+
             </label>
-            <label>抬指后位移下限（cm）
+
+            <label><span data-i18n="抬指后位移下限（cm）">抬指后位移下限（cm）</span>
+
               <input id="gateLiftDisp" type="number" min="0" max="5" step="0.1" value="0.3" />
+
             </label>
-            <label>迟发动作合并窗（s）
+
+            <label><span data-i18n="迟发动作合并窗（s）">迟发动作合并窗（s）</span>
+
               <input id="gateMerge" type="number" min="0" max="3" step="0.1" value="1.1" />
+
             </label>
-            <label>最短手势（s）
+
+            <label><span data-i18n="最短手势（s）">最短手势（s）</span>
+
               <input id="gateMinGesture" type="number" min="0.02" max="1" step="0.01" value="0.12" />
+
             </label>
-            <label>最长手势（s）
+
+            <label><span data-i18n="最长手势（s）">最长手势（s）</span>
+
               <input id="gateMaxGesture" type="number" min="0.5" max="5" step="0.1" value="2.2" />
+
             </label>
+
           </div>
+
           <div class="live-controls">
-            <button id="gateApplyBtn" class="secondary" type="button">临时应用</button>
-            <button id="gateSaveBtn" class="secondary" type="button">永久保存</button>
-            <button id="gateResetBtn" class="secondary danger" type="button">恢复初始值</button>
+
+            <button id="gateApplyBtn" class="secondary" type="button" data-i18n="临时应用">临时应用</button>
+
+            <button id="gateSaveBtn" class="secondary" type="button" data-i18n="永久保存">永久保存</button>
+
+            <button id="gateResetBtn" class="secondary danger" type="button" data-i18n="恢复初始值">恢复初始值</button>
+
           </div>
-          <p class="config-note" id="gateNote">正在读取门控阈值…</p>
+
+          <p class="config-note" id="gateNote" data-i18n="正在读取门控阈值…">正在读取门控阈值…</p>
+
           <p class="config-note">
-            <b>动作门控（客户端）</b>：仅当同时关闭“启用起止门控”和“截取起止窗口”时生效（关闭门控后窗口截取本就不再起作用，界面会自动取消勾选）。
-            此时服务端退回逐窗识别，本页会用持续运动实时确定动作起始时间，并丢弃距起始不足提前量的检测窗口，
-            从而实时防止落桌 / 抬指阶段把命令误触发出去。四个参数单位均为毫秒，修改后立即生效。
+
+            <span data-i18n-html="<b>动作门控（客户端）</b>：仅当同时关闭“启用起止门控”和“截取起止窗口”时生效（关闭门控后窗口截取本就不再起作用，界面会自动取消勾选）。"><b>动作门控（客户端）</b>：仅当同时关闭“启用起止门控”和“截取起止窗口”时生效（关闭门控后窗口截取本就不再起作用，界面会自动取消勾选）。</span>
+
+            <span data-i18n="此时服务端退回逐窗识别，本页会用持续运动实时确定动作起始时间，并丢弃距起始不足提前量的检测窗口，">此时服务端退回逐窗识别，本页会用持续运动实时确定动作起始时间，并丢弃距起始不足提前量的检测窗口，</span>
+
+            <span data-i18n="从而实时防止落桌 / 抬指阶段把命令误触发出去。四个参数单位均为毫秒，修改后立即生效。">从而实时防止落桌 / 抬指阶段把命令误触发出去。四个参数单位均为毫秒，修改后立即生效。</span>
+
           </p>
+
           <div class="config-grid">
-            <label>静止确认（ms）
+
+            <label><span data-i18n="静止确认（ms）">静止确认（ms）</span>
+
               <input id="mgQuiet" type="number" min="100" max="2000" step="50" value="350" />
+
             </label>
-            <label>最长动作（ms）
+
+            <label><span data-i18n="最长动作（ms）">最长动作（ms）</span>
+
               <input id="mgMove" type="number" min="500" max="15000" step="100" value="5000" />
+
             </label>
-            <label>起始持续（ms）
+
+            <label><span data-i18n="起始持续（ms）">起始持续（ms）</span>
+
               <input id="mgHigh" type="number" min="5" max="200" step="5" value="20" />
+
             </label>
-            <label>窗口提前量（ms）
+
+            <label><span data-i18n="窗口提前量（ms）">窗口提前量（ms）</span>
+
               <input id="mgLead" type="number" min="0" max="1000" step="10" value="100" />
+
             </label>
+
           </div>
+
           <div class="live-controls">
-            <button id="motionApplyBtn" class="secondary" type="button">临时应用</button>
-            <button id="motionSaveBtn" class="secondary" type="button">永久保存</button>
-            <button id="motionResetBtn" class="secondary danger" type="button">恢复初始值</button>
+
+            <button id="motionApplyBtn" class="secondary" type="button" data-i18n="临时应用">临时应用</button>
+
+            <button id="motionSaveBtn" class="secondary" type="button" data-i18n="永久保存">永久保存</button>
+
+            <button id="motionResetBtn" class="secondary danger" type="button" data-i18n="恢复初始值">恢复初始值</button>
+
           </div>
-          <p class="config-note" id="motionNote">正在读取动作门控阈值…</p>
+
+          <p class="config-note" id="motionNote" data-i18n="正在读取动作门控阈值…">正在读取动作门控阈值…</p>
+
           <p class="config-note">
-            模型输入固定为 <b>400 点</b>；服务端会把蓝牙批次重采样到 <b>200 Hz</b>，再按设定的步长生成窗口。
-            量程必须与传感器实际设置一致（WT9011DCL-BT50 默认 ±16 g / ±2000 °/s）。
+
+            <span data-i18n-html="模型输入固定为 <b>400 点</b>；服务端会把蓝牙批次重采样到 <b>200 Hz</b>，再按设定的步长生成窗口。">模型输入固定为 <b>400 点</b>；服务端会把蓝牙批次重采样到 <b>200 Hz</b>，再按设定的步长生成窗口。</span>
+
+            <span data-i18n="量程必须与传感器实际设置一致（WT9011DCL-BT50 默认 ±16 g / ±2000 °/s）。">量程必须与传感器实际设置一致（WT9011DCL-BT50 默认 ±16 g / ±2000 °/s）。</span>
+
           </p>
+
          
+
         </details>
+
         <section class="card">
+
           <div class="card-head">
-            <h2>连接状态</h2>
-            <span class="pill">诊断</span>
+
+            <h2 data-i18n="连接状态">连接状态</h2>
+
+            <span class="pill" data-i18n="诊断">诊断</span>
+
           </div>
+
           <dl class="live-kv">
-            <dt>设备</dt><dd id="devName">—</dd>
-            <dt>通知 / 写入</dt><dd id="charInfo">—</dd>
-            <dt>已收帧 / 样本</dt><dd id="frameInfo">0 / 0</dd>
-            <dt>实测速率</dt><dd id="rateInfo">—</dd>
-            <dt>缓冲时长</dt><dd id="bufInfo">—</dd>
-            <dt>下一次识别</dt><dd id="nextInfo">—</dd>
-            <dt>门控状态</dt><dd id="gateInfo">等待手指落桌</dd>
-            <dt>动作门控</dt><dd id="motionState">动作门控未启用</dd>
-            <dt>待处理手势</dt><dd id="pendingGestureInfo">0</dd>
-            <dt>拒绝的落桌候选</dt><dd id="gateRejectedInfo">0</dd>
-            <dt>拒绝的抬指候选</dt><dd id="liftRejectedInfo">0</dd>
-            <dt>无效手势</dt><dd id="invalidGestureInfo">0</dd>
-            <dt>去重力方式</dt><dd id="gravInfo">—</dd>
-            <dt>窗口活动段</dt><dd id="activeInfo">—</dd>
-            <dt>窗口加速度峰值</dt><dd id="accInfo">—</dd>
-            <dt>窗口角速度峰值</dt><dd id="gyroInfo">—</dd>
+
+            <dt data-i18n="设备">设备</dt><dd id="devName">—</dd>
+
+            <dt data-i18n="通知 / 写入">通知 / 写入</dt><dd id="charInfo">—</dd>
+
+            <dt data-i18n="已收帧 / 样本">已收帧 / 样本</dt><dd id="frameInfo">0 / 0</dd>
+
+            <dt data-i18n="实测速率">实测速率</dt><dd id="rateInfo">—</dd>
+
+            <dt data-i18n="缓冲时长">缓冲时长</dt><dd id="bufInfo">—</dd>
+
+            <dt data-i18n="下一次识别">下一次识别</dt><dd id="nextInfo">—</dd>
+
+            <dt data-i18n="门控状态">门控状态</dt><dd id="gateInfo" data-i18n="等待手指落桌">等待手指落桌</dd>
+
+            <dt data-i18n="动作门控">动作门控</dt><dd id="motionState" data-i18n="动作门控未启用">动作门控未启用</dd>
+
+            <dt data-i18n="待处理手势">待处理手势</dt><dd id="pendingGestureInfo">0</dd>
+
+            <dt data-i18n="拒绝的落桌候选">拒绝的落桌候选</dt><dd id="gateRejectedInfo">0</dd>
+
+            <dt data-i18n="拒绝的抬指候选">拒绝的抬指候选</dt><dd id="liftRejectedInfo">0</dd>
+
+            <dt data-i18n="无效手势">无效手势</dt><dd id="invalidGestureInfo">0</dd>
+
+            <dt data-i18n="去重力方式">去重力方式</dt><dd id="gravInfo">—</dd>
+
+            <dt data-i18n="窗口活动段">窗口活动段</dt><dd id="activeInfo">—</dd>
+
+            <dt data-i18n="窗口加速度峰值">窗口加速度峰值</dt><dd id="accInfo">—</dd>
+
+            <dt data-i18n="窗口角速度峰值">窗口角速度峰值</dt><dd id="gyroInfo">—</dd>
+
           </dl>
-          <div id="diag" class="live-diag">尚未连接设备。</div>
+
+          <div id="diag" class="live-diag" data-i18n="尚未连接设备。">尚未连接设备。</div>
+
         </section>
+
+
 
         <section class="card">
+
           <div class="card-head">
-            <h2>使用说明</h2>
-            <span class="muted tiny">官方协议</span>
+
+            <h2 data-i18n="使用说明">使用说明</h2>
+
+            <span class="muted tiny" data-i18n="官方协议">官方协议</span>
+
           </div>
+
           <ol class="live-help">
-            <li>给传感器上电，确认它没有被手机 App、维特上位机或另一个浏览器标签占用。</li>
-            <li>用 Chrome 或 Edge 打开本页（地址必须是 <b>127.0.0.1</b> 或 <b>localhost</b>）。浏览器不支持 Web Bluetooth 时会自动改用服务端蓝牙组件。</li>
-            <li>点击“连接”，在弹窗中选择 <b>WT9011DCL-BT50</b>（服务端模式则自动扫描名称含 <b>WT</b> 的设备）。</li>
-            <li>连接后程序会自动发送 200 Hz 指令；可再点“保存设置”，必要时给传感器断电重启。</li>
-            <li>保持设备静止约 1 秒；将手指落到桌面，保持接触完成动作，最后抬起手指。程序确认完整流程后才会输出一次分类。</li>
+
+            <li data-i18n="给传感器上电，确认它没有被手机 App、维特上位机或另一个浏览器标签占用。">给传感器上电，确认它没有被手机 App、维特上位机或另一个浏览器标签占用。</li>
+
+            <li data-i18n-html="用 Chrome 或 Edge 打开本页（地址必须是 <b>127.0.0.1</b> 或 <b>localhost</b>）。浏览器不支持 Web Bluetooth 时会自动改用服务端蓝牙组件。">用 Chrome 或 Edge 打开本页（地址必须是 <b>127.0.0.1</b> 或 <b>localhost</b>）。浏览器不支持 Web Bluetooth 时会自动改用服务端蓝牙组件。</li>
+
+            <li data-i18n-html="点击“连接”，在弹窗中选择 <b>WT9011DCL-BT50</b>（服务端模式则自动扫描名称含 <b>WT</b> 的设备）。">点击“连接”，在弹窗中选择 <b>WT9011DCL-BT50</b>（服务端模式则自动扫描名称含 <b>WT</b> 的设备）。</li>
+
+            <li data-i18n="连接前请选择与设备一致的速率。只有手动点击设置按钮才会向传感器写入速率。">连接前请选择与设备一致的速率。只有手动点击设置按钮才会向传感器写入速率。</li>
+
+            <li data-i18n="保持设备静止约 1 秒；将手指落到桌面，保持接触完成动作，最后抬起手指。程序确认完整流程后才会输出一次分类。">保持设备静止约 1 秒；将手指落到桌面，保持接触完成动作，最后抬起手指。程序确认完整流程后才会输出一次分类。</li>
+
           </ol>
+
           <p class="muted tiny">
-            姿态角来自设备内部融合的 Roll / Pitch / Yaw；若只收到加速度和角速度帧，服务端会退回低通重力估计，并在诊断面板标记。
+
+            <span data-i18n="姿态角来自设备内部融合的 Roll / Pitch / Yaw；若只收到加速度和角速度帧，服务端会退回低通重力估计，并在诊断面板标记。">姿态角来自设备内部融合的 Roll / Pitch / Yaw；若只收到加速度和角速度帧，服务端会退回低通重力估计，并在诊断面板标记。</span>
+
           </p>
+
         </section>
 
-        <details class="card"><summary>模型信息 · KPY</summary>
+
+
+        <details class="card"><summary data-i18n="离线模型信息 · KPY">离线模型信息 · KPY</summary>
+
           <div class="card-head">
-            <h2>模型信息</h2>
-            <span id="modelBadge" class="pill">读取中…</span>
+
+            <h2 data-i18n="模型信息">模型信息</h2>
+
+            <span id="modelBadge" class="pill" data-i18n="读取中…">读取中…</span>
+
           </div>
+
           <div class="model-name">ResNet-1D</div>
-          <div class="model-desc">22 通道 × 400 点 + 382 维全局特征</div>
+
+          <div class="model-desc" data-i18n="22 通道 × 400 点 + 382 维全局特征">22 通道 × 400 点 + 382 维全局特征</div>
+
           <div class="model-specs">
-            <div><span>测试集准确率</span><b id="testAcc">—</b></div>
+
+            <div><span data-i18n="测试集准确率">测试集准确率</span><b id="testAcc">—</b></div>
+
             <div><span>Macro-F1</span><b id="testF1">—</b></div>
-            <div><span>类别</span><b id="classTotal">10</b></div>
-            <div><span>推理设备</span><b id="modelDevice">—</b></div>
+
+            <div><span data-i18n="类别">类别</span><b id="classTotal">10</b></div>
+
+            <div><span data-i18n="推理设备">推理设备</span><b id="modelDevice">—</b></div>
+
           </div>
+
         </details>
+
       </aside>
+
     </div>
 
+
+
     <footer class="footer">
-      <span>惯感知意 · WT9011DCL-BT50 实时识别</span>
-      <span>手指落桌 → 桌面动作 → 抬指 · 完整手势触发一次识别</span>
+
+      <span data-i18n="惯感知意 · WT9011DCL-BT50 实时识别">惯感知意 · WT9011DCL-BT50 实时识别</span>
+
+      <span data-i18n="手指落桌 → 桌面动作 → 抬指 · 完整手势触发一次识别">手指落桌 → 桌面动作 → 抬指 · 完整手势触发一次识别</span>
+
     </footer>
+
   </main>
 
+
+
   <div id="toast" class="toast"></div>
-  <script src="race.js"></script><script src="motion.js?v=20261207"></script><script src="live.js?v=20261209"></script>
+
+  <script src="record.js?v=20261220a"></script><script src="vendor/three.min.js"></script><script src="drive.js"></script><script src="neon-art.js"></script><script src="coupe.js"></script><script src="neon3d.js"></script><script src="neon2d.js"></script><script src="race.js?v=20261220a"></script><script src="motion.js?v=20261220a"></script><script src="live.js?v=20261220a"></script>
+
 </body>
+
 </html>
+
+
 

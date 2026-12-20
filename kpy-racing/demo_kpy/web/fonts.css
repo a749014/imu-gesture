@@ -1,0 +1,36 @@
+/* Global font setup for the demo web pages.
+ * Loads the bundled MiSans Demibold face (copied from ../fonts) and forces
+ * every element to use it, overriding the per-stylesheet font stacks.
+ */
+@font-face {
+  font-family: "MiSans";
+  src: url("fonts/MiSans-Demibold.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+html,
+body,
+body * {
+  font-family: "MiSans", "Segoe UI", "Microsoft YaHei", sans-serif !important;
+}
+
+/* Language switcher shown in both page headers. */
+.lang-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted, #9fb0d6);
+}
+
+.lang-pick select {
+  background: rgba(8, 14, 26, .85);
+  color: #dfe7ff;
+  border: 1px solid rgba(60, 80, 120, .8);
+  border-radius: 7px;
+  padding: 3px 6px;
+  font-size: 12px;
+  cursor: pointer;
+}

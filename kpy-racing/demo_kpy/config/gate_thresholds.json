@@ -1,6 +1,6 @@
 {
   "gate": {
-    "impact_peak_min_g": 1.4,
+    "impact_peak_min_g": 1.1,
     "impact_width_max_sec": 0.04,
     "impact_vertical_ratio_min": 0.55,
     "impact_hf_ratio_min": 0.1,
@@ -14,7 +14,7 @@
     "lift_min_displacement_cm": 0.3,
     "merge_window_sec": 1.1,
     "min_gesture_sec": 0.12,
-    "max_gesture_sec": 2.2
+    "max_gesture_sec": 2.6
   },
   "enabled": true,
   "window_enabled": false,

@@ -1,2 +1,0 @@
-﻿group_id,MovementId,recording_id,n_samples,duration_s,gyro_p99_dps,gyro_max_dps,metric_z,loss_ratio,max_consecutive_missing,reason,dropped
-49,10,1,400,,18.153,22.158,5.987,,,gyro_shake,0

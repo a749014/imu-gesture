@@ -80,7 +80,8 @@ HTTP 服务 + 实时推理引擎 + 三组阈值管理。所有状态放在单例
 ```python
 LiveInferenceEngine(model, checkpoint, device="cpu", fs=200.0, window_sec=2.0,
                     step_sec=0.1, threshold=0.55, active_cfg=None, gate_cfg=None,
-                    gate_enabled=True, window_enabled=True)
+                    gate_enabled=True, window_enabled=True,
+                    window_norm_enabled=False)   # 默认关闭，页面勾选开启
 ```
 
 公开方法：
@@ -89,7 +90,7 @@ LiveInferenceEngine(model, checkpoint, device="cpu", fs=200.0, window_sec=2.0,
 | --- | --- |
 | `push(samples, times=None, device_rate=None, session=None, model_id="kpy") -> dict` | 追加一批 `N×9` 样本（`ax,ay,az,gx,gy,gz,roll,pitch,yaw`），返回状态 + 新完成的 `detections` |
 | `reset(step_sec=None, threshold=None, session=None) -> dict` | 清空缓冲并可选更新设置 |
-| `configure(step_sec=None, threshold=None, gravity_by=None) -> dict` | 更新设置但保留缓冲；`gravity_by ∈ auto/angle/lowpass` |
+| `configure(step_sec=None, threshold=None, gravity_by=None, window_norm=None) -> dict` | 更新设置但保留缓冲；`gravity_by ∈ auto/angle/lowpass`；`window_norm` 布尔开关逐窗口 z-score |
 | `set_active_cfg(values) -> dict` | 替换活动段阈值（下一个窗口生效） |
 | `set_gate_config(values=None, gate_enabled=None, window_enabled=None) -> dict` | 替换门控阈值/模式开关（会重建检测器，丢弃进行中的手势） |
 | `status() -> dict` | 当前状态快照 |
@@ -107,6 +108,8 @@ gate_rejected, rejected_impacts, rejected_lifts, pending_gestures,
 measured_rate, next_window_in_ms, config{fs,window_sec,window_samples,
 step_sec,threshold,gravity_by}
 ```
+
+逐窗口归一化：`_predict_window()` 在去重力后的 6 轴上做每通道 z-score（kpy 在 `preprocess_window` → `build_signals` 内、活动掩码仍用物理量算；其它模型对 `(400,6)` 的 `inputs` 做 `zscore_window_columns`），开关为 `LIVE.window_norm_enabled`（默认 `false`），状态/推送响应带 `window_norm` 字段；页面 `web/live.html` 的 `#windowNorm` 复选框（默认不勾选）变更后 `live.js applyConfig()` 自动提交 `window_norm`。
 
 `detections[]` 单条常用字段：
 
@@ -127,8 +130,10 @@ slide_vote_share, slide_windows[], active_ratio, outside_motion_ratio
 
 | 方法 | 路径 | 处理 |
 | --- | --- | --- |
-| GET | `/api/health` | 模型/设备/SDK/`LIVE.status()` |
-| GET | `/api/models` | 可切换模型列表（`kpy` + `model_registry`） |
+| GET | `/api/health` | 模型/设备/SDK/`LIVE.status()`/`compile` 状态 |
+| GET | `/api/compile/status` | `torch.compile` 各模型状态与缓存信息（`CompileManager.status()`） |
+| POST | `/api/compile/cache` | `{action:"clear"}` 清空编译缓存并返回重新编译提示 |
+| GET | `/api/models` | 可切换模型列表（`kpy` + `model_registry`）；兼容 `models/model_list/available_models` 下的对象或列表，以及 `id/model_id/key`、`name/label/display_name/model_name/title` 字段变化，统一返回 `{models:{id:label}}` |
 | GET | `/api/model_info` | 通道数、时间步、指标（`metrics_summary.json`） |
 | GET | `/api/live/config`、`/api/live/status` | 状态 + `active/gate/motion` 三组 payload + `classes` |
 | POST | `/api/live/push` | `{samples, times?, device_rate?, session?, model_id?}` → `LIVE.push()` |
@@ -145,6 +150,7 @@ slide_vote_share, slide_windows[], active_ratio, outside_motion_ratio
 
 ```
 step_sec, threshold, gravity_by          # 通用设置
+window_norm                              # 布尔：逐窗口 z-score 开关
 active | active_reset: true              # 活动段阈值 / 恢复初始
 gate | gate_reset: true                  # 门控阈值（重建检测器）/ 恢复初始
 gate_enabled, window_enabled             # 模式开关
@@ -157,7 +163,8 @@ persist: true                            # 同时写回 config/ 持久化
 - `predict_bundle(zip_path, filename) -> dict`：离线批量推理，返回 `n / average_confidence / class_counts / results[]`（含 `top3`、可选 `true_MovementId`、`label_match_rate`）。
 - `class Handler(BaseHTTPRequestHandler)`：`send_json`、`send_static`、`read_json_body`、`do_GET`、`do_POST` 及各 `_handle_*`。
 - `class QuietThreadingHTTPServer`：`daemon_threads=True`，`handle_error()` 静默 `BrokenPipe/ConnectionReset`（关标签页的 `sendBeacon`）。
-- `main()`：参数 `--host --port --no-browser --step-sec --threshold --gravity-by`；端口 8000 起自动顺延 10 个。
+- `main()`：参数 `--host --port --no-browser --step-sec --threshold --gravity-by --window-norm --no-compile --clear-compile-cache`；端口 8000 起自动顺延 10 个。
+- 后台编译：`_start_compilation()` 建 `CompileManager`（`model/compile_utils.py`），`_bootstrap_compilation()` 先提交 kpy、再逐个加载 `models.json` 可选模型并串行编译其 torch 模块；编译完成前用未编译模型，完成后通过 swap 切换；失败的模型保留 eager 并记录 `failed`。
 
 ---
 
@@ -189,6 +196,21 @@ class BleBridge:
 - 模块常量：`SDK_DIR`、`LOGGER`、`BLE_SDK_AVAILABLE / BLE_SDK_ERROR`（由 `server.py` 导入）。
 
 ---
+
+## 2b. model/compile_utils.py（新增）
+
+后台 `torch.compile` 与磁盘缓存：
+
+| 接口 | 说明 |
+| --- | --- |
+| `torch_compile_supported() -> bool` / `environment_info() -> dict` | 是否支持 compile / 环境指纹（torch、CUDA、Python、平台、backend） |
+| `prepare_cache(cache_root=None) -> dict` | 建 `<demo_kpy>/.torch_compile_cache/`，指纹不一致时清空旧缓存并记录新指纹，设 `TORCHINDUCTOR_CACHE_DIR` |
+| `clear_cache(cache_root=None, quiet=False) -> dict` | 清空编译缓存并提示下次重新编译 |
+| `is_compiled(module) -> bool` | 是否已是 `torch.compile` 包装 |
+| `find_module_slots(root_obj, max_depth=5) -> list` / `assign_slot(owner, key, value)` | 在 adapter/engine 中查找所有 `torch.nn.Module` 及引用位置并替换 |
+| `CompileManager(enabled=True, cache_root=None)` | `submit(name, module, swap, warmup)` 后台编译（先深拷贝→compile→dummy warmup→swap）；`wait(name)`/`wait_all()`；`set_state()`；`clear_cache()`；`status()`（状态：eager/compiling/compiled/failed/skipped） |
+
+`model/live_features.py` 新增 `window_norm {"enabled": false, "eps": 1e-6}` 配置、`zscore_window_columns(values, eps)`、`build_signals(..., window_norm=None)`（先物理量算 bias/活动掩码，启用时再对去重力 6 轴逐通道 z-score 并重算派生信号）。
 
 ## 3. model/imu_model.py
 
@@ -285,6 +307,16 @@ DetectorConfig(fs=200.0, lowpass_hz=15.0, median_width=3, env_tau_sec=0.030, ...
 | `motion.js` | 浏览器端动作门控（仅滑窗模式生效） | `window.motionGate` |
 | `race.js` | 赛车动画与动作映射 | `window.race`（内部 `race`） |
 | `paddock.css` | 赛车页样式 | — |
+| `i18n.js` | 多语言运行时（无依赖） | `window.I18N`：`t(msgid, params)`、`setLang(lang)`、`onChange(cb)`、`apply(root)`、`ready`、`lang`、`SUPPORTED`、`LABELS` |
+| `i18n/*.json` | 统一语言包 | 键为简体中文 msgid；`zh-TW.json`、`en.json`，`zh-CN.json` 为空（源语言恒等）；用法见 `i18n/README.md` |
+| `fonts.css` + `fonts/MiSans-Demibold.ttf` | 全站字体 | `@font-face` 载入 MiSans（来自 `../fonts/`），`body *` 强制使用 |
+
+**多语言（i18n）约定**
+
+- HTML：静态文案加 `data-i18n` / `data-i18n-html`（含标签）/ `data-i18n-placeholder` / `data-i18n-title` / `data-i18n-aria-label`；语言选择器为 `<select data-lang-select>`（两页头部各一个，`i18n.js` 自动绑定）。
+- JS：动态文案用 `I18N.t("简体中文 {param}", {param})`；`I18N.onChange(cb)` 注册切换后的重渲染（`app.js refreshI18n`、`live.js refreshI18n`、`race.js refreshButtons`、`motion.js setStatus` 已接入）。
+- 持久化：`localStorage["kpy.lang"]`（`zh-CN`/`zh-TW`/`en`），缺键回退简体；`<html lang>` 同步。
+- 内部结果码（`race.detect()` 返回值、`recorder.reply()` 参数、`gateLabels` 键值等）保持简体原文作键，仅在展示处 `I18N.t()`，避免逻辑比较被翻译破坏。
 
 ### web/live.js 主要函数
 
@@ -341,12 +373,15 @@ race.reset()       // 停止动画、回中车道、重置 motionGate
 
 | 文件 | 接口 |
 | --- | --- |
+| `racing_sdk.py` | 外部 Python HTTP SDK：`RacingSDK(base_url, poll_interval, request_timeout, on_detection, on_error)`；`models()` 动态读取 `/api/models` JSON 并兼容对象/列表模型清单；`scan(timeout)`；`configure(persist=False, **settings)` 临时/永久修改实时配置；`start(address, name_keyword, model_id, device_rate, scan_timeout, connect_timeout, config, persist)` 开始 BLE 识别并后台派发检测；`set_model(model_id, step_sec, threshold, gravity_by)` 保持连接切换模型；`pause()/resume()/continue_session()/stop()` 控制会话；`bind_command(1..10, callback|{"type":"keyboard","key":...})` / `unbind_command()` 绑定结果命令；`add_detection_listener()/remove_detection_listener()` 管理检测回调；`status()/poll_once()` 查询状态与手动轮询；支持 `with` 自动停止。键盘动作需可选安装 `pynput`。 |
+| `SDK.md` | 外部 Python SDK 安装前提、启动示例、实时配置、模型切换和 10 类操作映射说明 |
 | `smoke_test.py` | 无参数自检：加载 `models/best_resnet1d_imu.pth` + `web/sample_features.zip`，比对通道名后打印预测与参考标签 |
 | `verify_live_features.py` | `signals_from_bundle_row(seq, seq_names, row)`、`rebuild_globals(sig, cfg, global_names)`、`synthetic_raw_window(fs=200.0, win_sec=2.0, seed=0)`、`main() -> int`；校验 `live_features` 与离线流水线一致 |
 | `verify_live_features.py`（CLI） | `python verify_live_features.py`，需 conda 环境 `webmanager` |
 | `start-racing.cmd` | Windows 启动脚本 |
 | `requirements.txt` | Python 依赖 |
 | `local_deps/` | 内置 `pywt`（PyWavelets），避免额外安装 |
+| `.torch_compile_cache/` | Inductor 磁盘编译缓存（含 `environment.json` 指纹；`--clear-compile-cache` 或 `POST /api/compile/cache` 清空） |
 | `BWT901BLE5.0_python_sdk/` | 官方 BLE SDK：`ble_config.py`、`device_model.py`、`test.py` |
 | `metrics/experiment_report.md` + `metrics_summary.json` | 训练/测试指标报告与数值（由 `/api/model_info` 读取） |
 | `online_detection/README.md` | 门控模块原理与参数说明 |

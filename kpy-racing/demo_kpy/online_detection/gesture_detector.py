@@ -1052,6 +1052,7 @@ class OnlineDetector:
 
         # Event state.
         self.pending: Optional[Dict[str, float]] = None
+        self.wait_release = False
         self.candidate_cooldown_until = -math.inf
         self.refractory_until = -math.inf
         self.start_t = math.nan
@@ -1114,6 +1115,7 @@ class OnlineDetector:
 
         self.state = self.IDLE
         self.pending = None
+        self.wait_release = False
         self.candidate_cooldown_until = -math.inf
         self.refractory_until = -math.inf
         self.start_t = math.nan
@@ -1523,6 +1525,13 @@ class OnlineDetector:
         Example:
             detector._update_state(0.5, True, True, 0.4, 0.5, 0.2, 0.1)
         """
+        if self.wait_release:
+            if raw_active:
+                self.last_raw_active_t = t
+            if t - self.last_raw_active_t >= max(0.35, self.cfg.end_confirm_sec):
+                self.wait_release = False
+                self.last_gesture = None
+            return
         if self.pending is not None:
             self._evaluate_pending(t)
 
@@ -1540,17 +1549,19 @@ class OnlineDetector:
                 }
             return
 
-        # ACTIVE state.
+        # Time out even if the user never lifts. A timed out segment cannot fire.
+        if t - self.start_t >= self.cfg.max_gesture_sec:
+            if raw_active:
+                self.last_raw_active_t = t
+            self._finalize_end(self.last_raw_active_t, t, "timeout")
+            self.wait_release = True
+            return
         if raw_active:
             self.last_raw_active_t = t
             self.last_active_t = t
         elif t - self.last_raw_active_t >= self.cfg.end_confirm_sec:
             reason = "quiet"
-            if t - self.start_t >= self.cfg.max_gesture_sec:
-                reason = "timeout"
-            # A hard timeout always closes the gesture; a quiet interval only
-            # closes it when the lift looks like a real table release.
-            if reason == "quiet" and not self._lift_gate(self.last_raw_active_t, t):
+            if not self._lift_gate(self.last_raw_active_t, t):
                 self.rejected_lifts += 1
                 return
             self._finalize_end(self.last_raw_active_t, t, reason)
@@ -1575,6 +1586,10 @@ class OnlineDetector:
             return
 
         t1 = min(t, self.pending["t"] + self.cfg.persist_sec)
+        if self.pending.get("follow_through"):
+            if not force and elapsed < self.cfg.persist_sec + 0.25:
+                return
+            t1 = t
         rows = self._window_rows(self.pending["t"], t1)
         if not rows:
             self.pending = None
@@ -1648,11 +1663,31 @@ class OnlineDetector:
             w1 = min(t, self.pending["t"] + self.cfg.impact_post_sec)
             impact_ok, impact_feats = self._impact_checks(w0, w1)
             self.last_impact_features = impact_feats
+            # An impact at the edge may lack its falling half or post-contact
+            # motion. Re-evaluate once, using the same physical thresholds.
+            peak_t = impact_feats.get("peak_t", -math.inf)
+            if (not force and not self.pending.get("aligned")
+                    and peak_t > self.pending["t"] + 0.5 * self.cfg.persist_sec
+                    and impact_feats.get("peak", 0) >= self.cfg.impact_peak_min_g
+                    and impact_feats.get("vertical", 0) >= self.cfg.impact_vertical_ratio_min
+                    and (not impact_ok or not (sustained or contact_ok) or score < needed_score)):
+                self.pending["t"] = peak_t - 0.02
+                self.pending["aligned"] = True
+                return
 
         confirmed = (
             strong and score >= needed_score
             and (sustained or contact_ok)
         )
+        # A brief pause after landing can precede the stroke. Never
+        # accept an impact alone: require actual motion in the extended tail.
+        if (not confirmed and not force and impact_ok and strong
+                and not self.pending.get("follow_through")
+                and impact_feats.get("peak", 0.) >= 1.5 * self.cfg.impact_peak_min_g
+                and impact_feats.get("vertical", 0.) >= .8
+                and abs(impact_feats.get("peak_t", -math.inf) - self.pending["t"]) <= .10):
+            self.pending["follow_through"] = True
+            return
         continuation = False
         if confirmed and not impact_ok:
             # A burst that resumes the just-finished gesture is the same

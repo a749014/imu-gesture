@@ -34,6 +34,7 @@
 | `LABELS` | 10 | 全局 10 类中文标签，全项目唯一定义 |
 | `Registry.__init__` | 14 | 读 `models.json`（`encoding='utf-8-sig'`），保存 `default` |
 | `Registry.load(model_id)` | 20 | **核心**：按 adapter 字符串加载模型，返回闭包 `predict(samples)`；结果按 id 缓存 |
+| `Registry.adapters` / `Registry.get_adapter(model_id)` | — | 保留 adapter/engine 实例并取回（供 demo_kpy 对 torch 模块做后台 compile 替换） |
 | `Registry.info(model_id)` | 51 | 返回前端展示信息（labels/threshold=0.65/window/fs） |
 | `registry` | 56 | 模块级单例，server 直接用 |
 
@@ -48,9 +49,10 @@
 2. 首次调用 `predict(zeros(400,6))` 做冒烟测试；
 3. 概率必须 finite、非负、`sum≈1`（atol 1e-4）、shape 正确。
 
-`models.json` 当前 6 个条目（default=`asdeep_fusion`）：
+`models.json` 当前 11 个条目（default=`asdeep_fusion`）：
 `asdeep_fusion` / `dxz_seqonly` / `dxz_random` / `dyc_a9`（4 个 run 路径 list）/
-`syf_minirocket` / `lqc_tcnlstm`（显示名 `Takamatsu Tomori`）。
+`syf_minirocket` / `lqc_tcnlstm`（显示名 `Takamatsu Tomori`）/
+`lqc_tcnlstm_aug` / `kpy_g2_aug` / `kpy_g2_noaug` / `kpy_g5_aug` / `kpy_g5_noaug`。
 注意：`retrained_adapter.py`、`multiscale.py` 的 `MultiScale` **未在 models.json 注册**，
 `multiscale` 只作 `retrained_adapter` 的备选网络实现。
 
@@ -85,6 +87,9 @@
 | `dyc_a9` | `dyc_adapter.py` | 无需重建，原样 400×6（内部自动补角度块） | dyc 副本 `RecognitionEngine`，4 checkpoint 概率平均 | `_load_engine_class`@13, `Adapter`@42 |
 | `lqc_tcnlstm` | `lqc_adapter.py` | 400×6 → **20 通道** `sequence_from_window`@128 | TCN+LSTM，`lqc/model/net.py:GestureNet` | `_estimate_bias`@72, `_principal_axis`@98, `Adapter`@193 |
 | `syf_minirocket` | `syf_adapter.py` | 400×6 → **4 物理通道** `signals_from_window`@35 | MiniRocket + Ridge，`joblib` bundle | `Adapter`@63, `_decision_scores`@124 |
+| `lqc_tcnlstm_aug` | `lqc_adapter.py` | 同 `lqc_tcnlstm` 的 20 通道；复用同 seed/split 的训练归一化统计 | LQC 增强版 TCN+LSTM | `Adapter`@193 |
+| `kpy_g2_aug` / `kpy_g2_noaug` | `kpy_adapter.py` | 400×6 → **22 通道**，含 active/loss mask；全局分支为占位零值 | KPY ResNet1D，序列特征组 G2 | `Adapter` |
+| `kpy_g5_aug` / `kpy_g5_noaug` | `kpy_adapter.py` | 同 G2 序列 + **199 全局量**（139 active-only 统计 + 60 阶段量） | KPY ResNet1D，组合特征组 G5 | `Adapter`, `_global_feature_map` |
 | （未注册） | `retrained_adapter.py` | 原样 400×6 | `kind=='gru'` 用根 `build_model`，否则内置小 CNN | `network`@8, `Adapter`@12 |
 | （未注册） | `multiscale.py` | 400×6 →6 或 12 通道 `features`@6 | `MultiScale`: 双尺度 Conv+BiGRU | `features`@6, `MultiScale`@19, `Adapter`@32 |
 
@@ -98,6 +103,9 @@
   取最静止 0.15s）、**相对姿态角积分**（`cumsum(gyro/fs)`）、jerk/gyro_rate 分轴 + 模长，
   并做 **morphological closing**（`scipy.ndimage.binary_closing`）。需 `norm_stats.npz`
   （`write_norm_stats`@295 生成，CLI: `python lqc_adapter.py --write-norm --cache --out`）。
+- **kpy G2/G5 22 通道**（`kpy_adapter.py`）：沿用 LQC 的 20 路基礎序列並追加 `active_mask`、`loss_mask`；
+  G2 使用 checkpoint 的 1 維零值佔位全局輸入，G5 則按 checkpoint 欄名順序生成 139 個全局統計與 60 個階段量。
+  增強與非增強只切換 checkpoint，不改推理特徵計算。
 - **syf 4 通道**（`syf_adapter.py:35`）：只用 `lin_acc_x, lin_acc_z, lin_acc_mag, angle_rel_z`；
   Ridge 无 `predict_proba`，用 `_decision_scores` 手动 `scaler_` + `coef_` + softmax。
 - **asdeep / dyc**：不做特征重建，直接 `engine.classify`（内部完成单位换算/归一化）。

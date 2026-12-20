@@ -127,7 +127,8 @@ class BleBridge:
         self._t0: Optional[float] = None
         self._t_last = -1.0
         self._paused = False
-        self._rate_sent = False
+        self._generation = 0
+        self._last_arrival = None
 
         self._wave: deque[dict] = deque(maxlen=1200)
         self._dets: deque[dict] = deque(maxlen=300)
@@ -181,6 +182,7 @@ class BleBridge:
         gravity_by=None,
         scan_timeout=None,
         connect_timeout=None,
+        device_rate=100,
     ) -> dict:
         """Start scanning/connecting in the background.
 
@@ -223,13 +225,14 @@ class BleBridge:
             self._model_id = model_id or "kpy"
             self._scan_timeout = _to_float(scan_timeout, 20.0) or 20.0
             self._connect_timeout = _to_float(connect_timeout, 15.0) or 15.0
-            self._rate = 200.0
+            self._rate = 200. if float(device_rate) >= 150 else 100.
+            self._last_arrival = None
             self._frames = 0
             self._samples = 0
             self._t0 = None
             self._t_last = -1.0
             self._paused = False
-            self._rate_sent = False
+            self._generation += 1
             self._device = None
             self._mtu = None
             self._device_name = ""
@@ -292,6 +295,9 @@ class BleBridge:
             # Drop old detections and the half-finished gesture so the next
             # classification always belongs to the newly selected model.
             self._dets.clear()
+            self._generation += 1
+            self._last_engine = None
+            self._drain_queue()
             try:
                 self.engine.reset(
                     _to_float(step_sec), _to_float(threshold), self.session
@@ -411,6 +417,10 @@ class BleBridge:
         """
         with self._lock:
             self._paused = bool(paused)
+            self._generation += 1
+            self._dets.clear()
+            self._last_engine = None
+            self.engine.reset(session=self.session)
             if self._paused:
                 self._drain_queue()
         return {"ok": True, "paused": self._paused}
@@ -571,24 +581,6 @@ class BleBridge:
         """SDK ``callback_method`` (called after every parsed 0x61 frame)."""
         # Data delivery happens through ``frame_callback``; nothing to do here.
 
-    async def _auto_configure(self, device) -> None:
-        """Send the 200 Hz output-rate command after the first frame arrives.
-
-        The browser path does this right after subscribing; the server-side
-        bridge mirrors it so the SDK mode has the same 200 Hz behaviour.
-        """
-        try:
-            await asyncio.sleep(0.2)
-            if not getattr(device, "is_connected", False):
-                return
-            if await device.sendData([0xFF, 0xAA, 0x03, 0x0A, 0x00]):
-                with self._lock:
-                    self._rate = 200.0
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # pragma: no cover - write characteristic absent
-            LOGGER.warning("auto rate command failed: %r", exc)
-
     def _on_frame(self, device, frame_type: str, values: dict) -> None:
         """Timestamp one SDK frame and queue it for the inference thread.
 
@@ -611,8 +603,10 @@ class BleBridge:
                 self._t0 = now
                 self._t_last = -1.0
             t_ms = (now - self._t0) * 1000.0
-            if t_ms <= self._t_last:
-                t_ms = self._t_last + 1000.0 / max(20.0, self._rate)
+            if self._last_arrival is not None:
+                gap = (now - self._last_arrival) * 1000.
+                t_ms = self._t_last + (gap if gap > 500 else 1000.0 / self._rate)
+            self._last_arrival = now
             self._t_last = t_ms
             self._frames += 1
             self._samples += 1
@@ -643,19 +637,8 @@ class BleBridge:
                 self._state = "connected"
                 self._message = f"已连接 {self._device_name or self._device_address}"
             sample = acc + gyro + angle
-            send_rate = not self._rate_sent
-            if send_rate:
-                self._rate_sent = True
-
-        if send_rate:
-            loop = self._loop
-            if loop is not None:
-                try:
-                    asyncio.run_coroutine_threadsafe(self._auto_configure(device), loop)
-                except RuntimeError:
-                    pass
-
-        item = (t_ms, sample)
+            generation = self._generation
+        item = (t_ms, sample, generation)
         try:
             self._queue.put_nowait(item)
         except queue.Full:
@@ -687,11 +670,16 @@ class BleBridge:
                     break
             if self._paused:
                 continue
+            generation = self._generation
+            batch = [item for item in batch if item[2] == generation]
+            if not batch:
+                continue
             times = [float(item[0]) for item in batch]
             samples = [item[1] for item in batch]
             try:
                 result = self.engine.push(
-                    samples, times, self._rate, self.session, self._model_id
+                    samples, times, self._rate, self.session, self._model_id,
+                    bridge_generation=(self, generation)
                 )
             except Exception as exc:
                 LOGGER.exception("engine.push failed")
@@ -700,6 +688,8 @@ class BleBridge:
                 continue
             detections = result.get("detections") or []
             with self._lock:
+                if generation != self._generation:
+                    continue
                 self._last_engine = result
                 for det in detections:
                     self._det_seq += 1

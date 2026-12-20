@@ -1,0 +1,10 @@
+{
+  "enabled": false,
+  "methods": [],
+  "seed": null,
+  "target_per_class": null,
+  "source_class_counts": {},
+  "need_per_class": {},
+  "epochs": [],
+  "final_cumulative_methods": {}
+}

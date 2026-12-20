@@ -53,6 +53,10 @@ DEFAULT_CONFIG = {
         "gravity_already_removed": True,
         "remove_gyro_bias": True,
     },
+    # Per-window per-channel z-score applied to the gravity-removed 6-axis
+    # window (linear acc xyz + gyro xyz). Off by default so offline parity
+    # checks stay bit-identical; the live server turns it on at runtime.
+    "window_norm": {"enabled": False, "eps": 1e-6},
     "gyro_bias": {"static_sec": 0.15},
     "denoise": {
         "enabled": True,
@@ -419,7 +423,31 @@ def principal_axis(v, active):
     return d, float(np.max(w) / total) if total > 0 else 0.0
 
 
-def build_signals(a_lin, gyro, ang, fs, active_cfg, remove_bias=True):
+def zscore_window_columns(values, eps=1e-6):
+    """Standardise every column of one window to zero mean / unit std.
+
+    Parameters:
+        values: ``(N, C)`` array (one window, e.g. 400 x 6 linear acc + gyro).
+        eps: Columns whose std is below ``eps`` are treated as constant
+            (std forced to 1.0) so a flat channel cannot divide by zero.
+
+    Returns:
+        New ``(N, C)`` float array; all columns have mean 0 and std 1.
+
+    Example:
+        z = zscore_window_columns(np.ones((400, 6)) * np.arange(6))
+    """
+    arr = np.asarray(values, float)
+    if arr.size == 0:
+        return arr.copy()
+    mean = arr.mean(axis=0, keepdims=True)
+    std = arr.std(axis=0, keepdims=True)
+    std = np.where(std < float(eps), 1.0, std)
+    return (arr - mean) / std
+
+
+def build_signals(a_lin, gyro, ang, fs, active_cfg, remove_bias=True,
+                  window_norm=None):
     """Derive all analysis signals and masks for one 400-sample window.
 
     Parameters:
@@ -429,6 +457,12 @@ def build_signals(a_lin, gyro, ang, fs, active_cfg, remove_bias=True):
         fs: Sampling rate in Hz.
         active_cfg: ``CONFIG['active']`` dictionary.
         remove_bias: Subtract the quietest-slice gyro bias.
+        window_norm: Optional ``{"enabled": bool, "eps": float}`` mapping.
+            When enabled, the gyro bias and the activity mask are still
+            computed from the physical-unit signals (so threshold meaning and
+            vote weights stay comparable), then ``a_lin`` and ``gyro`` are
+            z-scored per channel over the window and the derived signals
+            (magnitudes, derivatives, principal axis) are rebuilt from them.
 
     Returns:
         Dict with linear acceleration, gyro, relative angles, magnitudes,
@@ -480,6 +514,22 @@ def build_signals(a_lin, gyro, ang, fs, active_cfg, remove_bias=True):
 
     axis_dir, axis_ratio = principal_axis(a_lin, active)
     p = a_lin @ axis_dir
+
+    # Per-window z-score of the 6-axis window: the activity mask above was
+    # already derived from physical units, so only the signals that feed the
+    # model change scale here.
+    if window_norm and window_norm.get("enabled", False):
+        eps = float(window_norm.get("eps", 1e-6))
+        a_lin = zscore_window_columns(a_lin, eps)
+        gyro = zscore_window_columns(gyro, eps)
+        acc_mag = np.linalg.norm(a_lin, axis=1)
+        gyro_mag = np.linalg.norm(gyro, axis=1)
+        jerk = masked_derivative(a_lin, valid_segs, fs)
+        gyro_rate = masked_derivative(gyro, valid_segs, fs)
+        jerk[~active] = 0.0
+        gyro_rate[~active] = 0.0
+        axis_dir, axis_ratio = principal_axis(a_lin, active)
+        p = a_lin @ axis_dir
 
     return {
         "a_lin": a_lin,
@@ -1131,6 +1181,7 @@ def preprocess_window(acc, gyro, ang, fs, cfg):
         fs,
         cfg["active"],
         remove_bias=cfg["preprocess"]["remove_gyro_bias"],
+        window_norm=cfg.get("window_norm"),
     )
     return sig, gravity_by
 

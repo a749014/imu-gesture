@@ -1,0 +1,485 @@
+{
+  "group": "G2",
+  "title": "组二：全部序列特征（22 通道）",
+  "note": "所有 seq_*.csv 通道，包含幅值、主轴投影、jerk、角加速度与 mask。",
+  "seed": 42,
+  "sequence_channels": [
+    "lin_acc_x",
+    "lin_acc_y",
+    "lin_acc_z",
+    "gyro_x",
+    "gyro_y",
+    "gyro_z",
+    "angle_rel_x",
+    "angle_rel_y",
+    "angle_rel_z",
+    "lin_acc_mag",
+    "gyro_mag",
+    "axis_proj",
+    "jerk_x",
+    "jerk_y",
+    "jerk_z",
+    "jerk_mag",
+    "gyro_rate_x",
+    "gyro_rate_y",
+    "gyro_rate_z",
+    "gyro_rate_mag",
+    "active_mask",
+    "loss_mask"
+  ],
+  "global_features": [
+    "__none__"
+  ],
+  "n_sequence_channels": 22,
+  "n_global_features": 0,
+  "parameters": 345034,
+  "best_epoch": 38,
+  "epochs_run": 45,
+  "train_seconds": 98.69,
+  "augmentation": {
+    "enabled": true,
+    "methods": [
+      "jitter",
+      "scale",
+      "yaw",
+      "stretch",
+      "dropout",
+      "biasdrift"
+    ],
+    "seed": 42,
+    "target_per_class": 191,
+    "augmented_copies_per_epoch": 252
+  },
+  "train_accuracy": 0.9993968636911942,
+  "validation_accuracy": 0.9859550561797753,
+  "holdout": {
+    "loss": 0.03202327144635695,
+    "accuracy": 0.9943820224719101,
+    "macro_f1": 0.9939800889212975,
+    "n_samples": 356,
+    "confusion_matrix": [
+      [
+        35,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        34,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        40,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        38,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        40,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        36,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        34,
+        0,
+        1,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        30,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        26,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        41
+      ]
+    ],
+    "top_confusions": [
+      {
+        "true": "MovementId_3",
+        "predicted": "MovementId_2",
+        "count": 1
+      },
+      {
+        "true": "MovementId_7",
+        "predicted": "MovementId_9",
+        "count": 1
+      }
+    ],
+    "per_class": {
+      "MovementId_1": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 35.0
+      },
+      "MovementId_2": {
+        "precision": 0.9714285714285714,
+        "recall": 1.0,
+        "f1-score": 0.9855072463768116,
+        "support": 34.0
+      },
+      "MovementId_3": {
+        "precision": 1.0,
+        "recall": 0.975609756097561,
+        "f1-score": 0.9876543209876543,
+        "support": 41.0
+      },
+      "MovementId_4": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 38.0
+      },
+      "MovementId_5": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 40.0
+      },
+      "MovementId_6": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 36.0
+      },
+      "MovementId_7": {
+        "precision": 1.0,
+        "recall": 0.9714285714285714,
+        "f1-score": 0.9855072463768116,
+        "support": 35.0
+      },
+      "MovementId_8": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 30.0
+      },
+      "MovementId_9": {
+        "precision": 0.9629629629629629,
+        "recall": 1.0,
+        "f1-score": 0.9811320754716981,
+        "support": 26.0
+      },
+      "MovementId_10": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 41.0
+      },
+      "accuracy": 0.9943820224719101,
+      "macro avg": {
+        "precision": 0.9934391534391536,
+        "recall": 0.9947038327526133,
+        "f1-score": 0.9939800889212975,
+        "support": 356.0
+      },
+      "weighted avg": {
+        "precision": 0.9945663159146304,
+        "recall": 0.9943820224719101,
+        "f1-score": 0.9943911829290955,
+        "support": 356.0
+      }
+    }
+  },
+  "test1": {
+    "accuracy": 0.95,
+    "macro_f1": 0.9466666666666667,
+    "loss": 0.5238073468208313,
+    "n_samples": 20,
+    "n_correct": 19,
+    "confusion_matrix": [
+      [
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2
+      ]
+    ],
+    "top_confusions": [
+      {
+        "true": "MovementId_2",
+        "predicted": "MovementId_10",
+        "count": 1
+      }
+    ],
+    "per_class": {
+      "MovementId_1": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 2.0
+      },
+      "MovementId_2": {
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1-score": 0.6666666666666666,
+        "support": 2.0
+      },
+      "MovementId_3": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 2.0
+      },
+      "MovementId_4": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 2.0
+      },
+      "MovementId_5": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 2.0
+      },
+      "MovementId_6": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 2.0
+      },
+      "MovementId_7": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 2.0
+      },
+      "MovementId_8": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 2.0
+      },
+      "MovementId_9": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 2.0
+      },
+      "MovementId_10": {
+        "precision": 0.6666666666666666,
+        "recall": 1.0,
+        "f1-score": 0.8,
+        "support": 2.0
+      },
+      "accuracy": 0.95,
+      "macro avg": {
+        "precision": 0.9666666666666666,
+        "recall": 0.95,
+        "f1-score": 0.9466666666666667,
+        "support": 20.0
+      },
+      "weighted avg": {
+        "precision": 0.9666666666666666,
+        "recall": 0.95,
+        "f1-score": 0.9466666666666667,
+        "support": 20.0
+      }
+    }
+  },
+  "latency": {
+    "latency_ms_per_sample": 1.1875601400060987,
+    "throughput_samples_per_sec": 4456.841247414027
+  }
+}

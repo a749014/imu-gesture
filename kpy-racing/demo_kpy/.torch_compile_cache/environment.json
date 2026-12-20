@@ -1,0 +1,8 @@
+{
+  "torch": "2.15.0+cpu",
+  "torch_cuda": "None",
+  "cuda_available": false,
+  "python": "3.12.0",
+  "platform": "linux",
+  "backend": "inductor"
+}
