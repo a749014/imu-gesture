@@ -41,3 +41,11 @@ desktop.ini
 *.log
 *.tmp
 .cache/
+
+# 本地依赖与大型二进制（避免超过 GitHub 100MB 限制）
+deps/
+*.dll
+*.dylib
+*.lib
+*.a
+*.whl
