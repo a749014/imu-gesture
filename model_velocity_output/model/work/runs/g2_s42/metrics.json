@@ -1,0 +1,26 @@
+{
+ "group": "g2",
+ "seed": 42,
+ "best_epoch": 17,
+ "epochs_run": 29,
+ "train_seconds": 137.0,
+ "val": {
+  "loss": 0.32476,
+  "acc": 0.99438,
+  "macro_f1": 0.9945
+ },
+ "test": {
+  "loss": 0.31099,
+  "acc": 0.99789,
+  "macro_f1": 0.99796
+ },
+ "latency_ms_per_window": 1.916,
+ "n_params": 288458,
+ "test1": {
+  "n": 20,
+  "correct": 20,
+  "accuracy": 1.0,
+  "mine_correct": 10,
+  "external_correct": 10
+ }
+}

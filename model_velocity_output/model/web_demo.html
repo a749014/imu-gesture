@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VelocityNet | IMU Trace</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap');
+    :root {
+      color-scheme: light;
+      --paper: #f3f1e9;
+      --ink: #171d1a;
+      --muted: #737d74;
+      --line: #c9cec4;
+      --green: #245c43;
+      --lime: #c6e35b;
+      --orange: #e5744b;
+      --white: #fbfcf8;
+      --mono: 'DM Mono', monospace;
+      --sans: 'Manrope', 'Noto Sans CJK SC', sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--paper); font-family: var(--sans); }
+    .shell { max-width: 1440px; min-height: 100vh; margin: auto; padding: 26px 34px 32px; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1px solid var(--line); padding-bottom: 20px; }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 13px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+    .mark { width: 28px; height: 28px; display: grid; place-items: center; background: var(--lime); color: var(--green); border-radius: 50%; font: 500 14px var(--mono); }
+    .top-note { font: 11px var(--mono); color: var(--muted); }
+    main { padding-top: 30px; }
+    .intro { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
+    h1 { margin: 0; font-size: clamp(26px, 3vw, 42px); line-height: 1.05; letter-spacing: 0; font-weight: 700; }
+    .subtitle { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+    .model-tag { color: var(--green); font: 11px var(--mono); border: 1px solid #9aab9e; padding: 8px 10px; white-space: nowrap; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; align-items: start; }
+    .stage { min-width: 0; }
+    .canvas-wrap { position: relative; height: min(66vh, 640px); min-height: 400px; background: var(--white); border: 1px solid var(--line); overflow: hidden; }
+    canvas { display: block; width: 100%; height: 100%; }
+    .canvas-label { position: absolute; top: 16px; left: 18px; font: 10px var(--mono); color: var(--muted); letter-spacing: .06em; }
+    .axis-label { position: absolute; right: 16px; bottom: 14px; font: 10px var(--mono); color: var(--muted); }
+    .toolbar { min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); }
+    .legend { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+    .legend i { width: 18px; height: 2px; background: var(--orange); display: inline-block; }
+    .actions { display: flex; gap: 8px; }
+    button, select { height: 38px; font: 600 12px var(--sans); border-radius: 2px; }
+    button { border: 1px solid var(--green); padding: 0 14px; cursor: pointer; }
+    button:disabled, select:disabled { opacity: .48; cursor: not-allowed; }
+    .primary { color: var(--white); background: var(--green); }
+    .quiet { color: var(--green); background: transparent; }
+    .panel { padding: 0; }
+    .panel-head { border-bottom: 1px solid var(--line); padding: 0 0 13px; font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+    .control { padding: 17px 0; border-bottom: 1px solid var(--line); }
+    label { display: block; margin-bottom: 9px; color: var(--muted); font-size: 11px; }
+    select { width: 100%; padding: 0 10px; border: 1px solid var(--line); color: var(--ink); background: var(--white); }
+    .inline { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+    .inline button { width: 42px; padding: 0; font: 16px var(--mono); }
+    .wide { width: 100%; }
+    .rate-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 9px; }
+    .rate-row label { margin: 0; }
+    .rate-readout { color: var(--green); font: 12px var(--mono); }
+    .status-line { display: flex; align-items: center; gap: 9px; font-size: 12px; font-weight: 700; }
+    .led { width: 8px; height: 8px; border-radius: 50%; background: #a4aaa2; }
+    .led.connected { background: #5e9d53; box-shadow: 0 0 0 4px #5e9d5322; }
+    .detail { min-height: 32px; margin-top: 8px; color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 10px; padding-top: 17px; }
+    .stat-label { display: block; color: var(--muted); font-size: 10px; margin-bottom: 5px; }
+    .stat-value { font: 16px var(--mono); }
+    #motion-state { font: 12px var(--sans); }
+    .foot { display: flex; justify-content: space-between; color: var(--muted); font: 10px var(--mono); padding-top: 15px; }
+    @media (min-width: 761px) and (max-width: 1020px) {
+      .shell { padding: 20px 24px 28px; }
+      .layout { grid-template-columns: minmax(0, 1fr) 270px; gap: 20px; }
+      .canvas-wrap { height: min(62vh, 600px); min-height: 360px; }
+    }
+    @media (max-width: 760px) {
+      .shell { padding: 18px 16px 24px; }
+      .intro { align-items: flex-start; flex-direction: column; }
+      .layout { grid-template-columns: 1fr; gap: 24px; }
+      .canvas-wrap { height: 52vh; min-height: 320px; }
+      .panel { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; }
+      .panel-head, .stats { grid-column: 1 / -1; }
+      .control { padding: 13px 0; }
+      .toolbar { flex-wrap: wrap; padding: 10px 0; }
+      .foot { gap: 12px; flex-wrap: wrap; }
+    }
+    @media (max-width: 440px) {
+      .top-note { display: none; }
+      .panel { grid-template-columns: 1fr; }
+      .panel-head, .stats { grid-column: auto; }
+      .actions { width: 100%; }
+      .actions button { flex: 1; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand"><span class="mark">V</span><span>VelocityNet / Live Trace</span></div>
+      <div class="top-note">WT901 BLE · LOCAL INFERENCE · SI UNITS</div>
+    </header>
+    <main>
+      <section class="intro">
+        <div>
+          <h1>IMU 轨迹重现</h1>
+          <p class="subtitle">连接 WT901 BLE 传感器，实时推理并积分重建二维运动轨迹。</p>
+        </div>
+        <div class="model-tag" id="model-tag">MODEL / LOADING</div>
+      </section>
+      <div class="layout">
+        <section class="stage">
+          <div class="canvas-wrap">
+            <div class="canvas-label">RECONSTRUCTED PATH / METERS</div>
+            <canvas id="plot" aria-label="实时二维 IMU 轨迹"></canvas>
+            <div class="axis-label">X → &nbsp; Y ↑</div>
+          </div>
+          <div class="toolbar">
+            <div class="legend"><i></i><span>VelocityNet reconstruction</span></div>
+            <div class="actions">
+              <button class="quiet" id="clear" title="清空当前轨迹">清空轨迹</button>
+              <button class="quiet" id="disconnect" disabled title="断开 BLE 设备">断开</button>
+            </div>
+          </div>
+          <div class="foot"><span>轨迹原点随清空操作重置</span><span id="compute">COMPUTE / —</span></div>
+        </section>
+        <aside class="panel">
+          <div class="panel-head">设备与采样</div>
+          <div class="control">
+            <label for="device">BLE 设备</label>
+            <div class="inline">
+              <select id="device"><option value="">点击扫描附近设备</option></select>
+              <button class="quiet" id="scan" title="扫描附近 BLE 设备" aria-label="扫描附近 BLE 设备">↻</button>
+            </div>
+          </div>
+          <div class="control">
+            <div class="rate-row"><label for="rate">输出采样率</label><span class="rate-readout" id="rate-label">200 Hz</span></div>
+            <select id="rate">
+              <option value="1">1 Hz</option><option value="5">5 Hz</option>
+              <option value="10">10 Hz</option><option value="20">20 Hz</option>
+              <option value="50">50 Hz</option><option value="100">100 Hz</option>
+              <option value="200" selected>200 Hz</option>
+            </select>
+          </div>
+          <div class="control">
+            <button class="primary wide" id="connect">连接并开始</button>
+          </div>
+          <div class="control">
+            <div class="status-line"><span class="led" id="led"></span><span id="state">未连接</span></div>
+            <div class="detail" id="detail">选中设备后开始连接。</div>
+          </div>
+          <div class="stats">
+            <div><span class="stat-label">接收帧</span><span class="stat-value" id="frames">0</span></div>
+            <div><span class="stat-label">轨迹点</span><span class="stat-value" id="point-count">1</span></div>
+            <div><span class="stat-label">Vx (m/s)</span><span class="stat-value" id="velocity-x">0.00</span></div>
+            <div><span class="stat-label">Vy (m/s)</span><span class="stat-value" id="velocity-y">0.00</span></div>
+            <div><span class="stat-label">运动判定</span><span class="stat-value" id="motion-state">运动</span></div>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+<script>
+  const canvas = document.querySelector('#plot');
+  const context = canvas.getContext('2d');
+  const path = [[0, 0]];
+  const colors = { grid: '#e5e8df', axis: '#aeb6aa', line: '#e5744b', origin: '#245c43' };
+  let socket;
+  let connected = false;
+
+  /** Resize the backing canvas for the current viewport. @returns {void}; example: resizeCanvas(). */
+  function resizeCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = Math.round(rect.width * ratio);
+    canvas.height = Math.round(rect.height * ratio);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    draw();
+  }
+
+  /** Draw the current path and meter grid. @returns {void}; example: draw(). */
+  function draw() {
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    context.clearRect(0, 0, width, height);
+    const xs = path.map(point => point[0]);
+    const ys = path.map(point => point[1]);
+    const minX = Math.min(...xs, -0.25), maxX = Math.max(...xs, 0.25);
+    const minY = Math.min(...ys, -0.25), maxY = Math.max(...ys, 0.25);
+    const span = Math.max(maxX - minX, maxY - minY, 0.5);
+    const scale = Math.min((width - 100) / span, (height - 100) / span);
+    const centerX = width / 2 - ((minX + maxX) / 2) * scale;
+    const centerY = height / 2 + ((minY + maxY) / 2) * scale;
+    const spacing = Math.max(30, Math.min(100, scale * 0.25));
+    context.strokeStyle = colors.grid;
+    context.lineWidth = 1;
+    context.beginPath();
+    for (let x = centerX % spacing; x < width; x += spacing) { context.moveTo(x, 0); context.lineTo(x, height); }
+    for (let y = centerY % spacing; y < height; y += spacing) { context.moveTo(0, y); context.lineTo(width, y); }
+    context.stroke();
+    context.strokeStyle = colors.axis;
+    context.setLineDash([3, 5]);
+    context.beginPath();
+    context.moveTo(centerX, 0); context.lineTo(centerX, height);
+    context.moveTo(0, centerY); context.lineTo(width, centerY);
+    context.stroke();
+    context.setLineDash([]);
+    context.strokeStyle = colors.line;
+    context.lineWidth = 2.4;
+    context.lineJoin = 'round';
+    context.lineCap = 'round';
+    context.beginPath();
+    path.forEach((point, index) => {
+      const x = centerX + point[0] * scale;
+      const y = centerY - point[1] * scale;
+      if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
+    });
+    context.stroke();
+    context.fillStyle = colors.origin;
+    context.beginPath(); context.arc(centerX, centerY, 3.5, 0, Math.PI * 2); context.fill();
+  }
+
+  /** Fetch a JSON API route and reject non-success responses. @param {string} url Route; @param {object} options Fetch options. @returns {Promise<object>}; example: api('/api/status'). */
+  async function api(url, options = {}) {
+    const response = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...options });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.detail || `HTTP ${response.status}`);
+    return body;
+  }
+
+  /** Reflect backend connection and counter state in the controls. @param {object} data Status payload. @returns {void}; example: renderStatus(status). */
+  function renderStatus(data) {
+    const labels = { disconnected: '未连接', connecting: '正在连接', connected: '已连接', reconnecting: '正在重连', error: '连接错误', stopped: '已停止' };
+    connected = Boolean(data.connected);
+    document.querySelector('#state').textContent = labels[data.state] || data.state || '未连接';
+    document.querySelector('#detail').textContent = data.detail || '选中设备后开始连接。';
+    document.querySelector('#led').classList.toggle('connected', connected);
+    document.querySelector('#disconnect').disabled = !connected;
+    document.querySelector('#connect').disabled = ['connecting', 'connected', 'reconnecting'].includes(data.state);
+    document.querySelector('#rate').disabled = !connected;
+    document.querySelector('#frames').textContent = data.frames || 0;
+    document.querySelector('#point-count').textContent = data.points || path.length;
+    document.querySelector('#motion-state').textContent = data.motion_state === 'stationary' ? '静止' : '运动';
+    if (data.rate_hz) {
+      document.querySelector('#rate').value = String(data.rate_hz);
+      document.querySelector('#rate-label').textContent = `${data.rate_hz} Hz`;
+    }
+    if (data.compute) document.querySelector('#compute').textContent = `COMPUTE / ${data.compute.toUpperCase()}`;
+  }
+
+  /** Scan nearby WT devices and populate the selector. @returns {Promise<void>}; example: await scan(). */
+  async function scan() {
+    const select = document.querySelector('#device');
+    select.innerHTML = '<option value="">扫描中…</option>';
+    try {
+      const devices = await api('/api/devices?name_keyword=WT');
+      select.innerHTML = '';
+      devices.forEach(device => {
+        const option = document.createElement('option');
+        option.value = device.address;
+        option.textContent = `${device.name}  ·  ${device.address}`;
+        select.append(option);
+      });
+      if (!devices.length) select.innerHTML = '<option value="">未发现 WT 设备</option>';
+    } catch (error) {
+      select.innerHTML = '<option value="">扫描失败</option>';
+      document.querySelector('#detail').textContent = error.message;
+    }
+  }
+
+  document.querySelector('#scan').addEventListener('click', scan);
+  document.querySelector('#rate').addEventListener('change', async event => {
+    const rate = Number(event.target.value);
+    document.querySelector('#rate-label').textContent = `${rate} Hz`;
+    if (!connected) return;
+    try { renderStatus(await api(`/api/rate/${rate}`, { method: 'POST' })); }
+    catch (error) { document.querySelector('#detail').textContent = error.message; }
+  });
+  document.querySelector('#connect').addEventListener('click', async () => {
+    const address = document.querySelector('#device').value;
+    if (!address) { document.querySelector('#detail').textContent = '请先扫描并选择 BLE 设备。'; return; }
+    try {
+      renderStatus(await api('/api/connect', { method: 'POST', body: JSON.stringify({ address, rate_hz: Number(document.querySelector('#rate').value), name_keyword: 'WT' }) }));
+    } catch (error) { document.querySelector('#detail').textContent = error.message; }
+  });
+  document.querySelector('#disconnect').addEventListener('click', async () => {
+    try { renderStatus(await api('/api/disconnect', { method: 'POST' })); }
+    catch (error) { document.querySelector('#detail').textContent = error.message; }
+  });
+  document.querySelector('#clear').addEventListener('click', async () => {
+    path.splice(0, path.length, [0, 0]);
+    draw();
+    try { renderStatus(await api('/api/clear', { method: 'POST' })); }
+    catch (error) { document.querySelector('#detail').textContent = error.message; }
+  });
+  document.querySelector('#rate').addEventListener('change', event => {
+    document.querySelector('#rate-label').textContent = `${event.target.value} Hz`;
+  });
+
+  /** Open the live update channel and reconnect after a dropped socket. @returns {void}; example: connectSocket(). */
+  function connectSocket() {
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    socket = new WebSocket(`${protocol}//${location.host}/ws`);
+    socket.addEventListener('message', event => {
+      const message = JSON.parse(event.data);
+      if (message.type === 'status') renderStatus(message);
+      if (message.type === 'clear') {
+        path.splice(0, path.length, ...(message.points || [[0, 0]]));
+        draw();
+      }
+      if (message.type === 'points') {
+        path.push(...message.points);
+        if (path.length > 12000) path.splice(1, path.length - 12000);
+        document.querySelector('#frames').textContent = message.frames;
+        document.querySelector('#point-count').textContent = path.length;
+        document.querySelector('#motion-state').textContent = message.motion_state === 'stationary' ? '静止' : '运动';
+        draw();
+      }
+      if (message.type === 'velocity') {
+        document.querySelector('#velocity-x').textContent = (message.velocity?.[0] ?? 0).toFixed(2);
+        document.querySelector('#velocity-y').textContent = (message.velocity?.[1] ?? 0).toFixed(2);
+      }
+    });
+    socket.addEventListener('close', () => setTimeout(connectSocket, 1200));
+  }
+
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+  connectSocket();
+  api('/api/config').then(config => {
+    document.querySelector('#model-tag').textContent = `MODEL / ${config.run_dir}`;
+    document.querySelector('#compute').textContent = `COMPUTE / ${config.compute.toUpperCase()}`;
+  }).catch(error => { document.querySelector('#model-tag').textContent = error.message; });
+  api('/api/status').then(renderStatus).catch(() => {});
+</script>
+</body>
+</html>

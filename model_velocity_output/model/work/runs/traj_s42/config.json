@@ -1,0 +1,52 @@
+{
+ "data_root": "C:\\Users\\dyc\\Desktop\\data",
+ "out": "work\\runs\\traj_s42",
+ "epochs": 60,
+ "batch": 8,
+ "lr": 0.001,
+ "weight_decay": 0.0001,
+ "seg_len": 15000,
+ "hidden": 128,
+ "dropout": 0.2,
+ "seed": 42,
+ "grad_accum": 2,
+ "amp": false,
+ "workers": 0,
+ "metric_every": 5,
+ "patience": 12,
+ "n_params": 236290,
+ "device": "cuda",
+ "split_sizes": {
+  "train": 396,
+  "val": 57,
+  "test": 113
+ },
+ "receptive_field": 13,
+ "scaler": {
+  "x_mean": [
+   -0.43270841240882874,
+   -0.2612486183643341,
+   0.2584124207496643,
+   0.01663951389491558,
+   0.012571603059768677,
+   0.010702877305448055
+  ],
+  "x_std": [
+   1.8708487749099731,
+   2.0276403427124023,
+   1.9456632137298584,
+   0.6564394235610962,
+   0.9829493165016174,
+   0.7787473201751709
+  ],
+  "vel_std": 0.09161441773176193
+ },
+ "channels": [
+  "lin_acc_x",
+  "lin_acc_y",
+  "lin_acc_z",
+  "gyro_x",
+  "gyro_y",
+  "gyro_z"
+ ]
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KPY 手勢遙控</string>
+    <string name="accessibility_service_label">KPY 手勢遙控</string>
+    <string name="accessibility_service_description">讓手勢可以執行返回、主畫面與最近應用。</string>
+</resources>
